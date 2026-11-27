@@ -15,9 +15,9 @@ create extension if not exists pgcrypto;
 -- 0) Retire the old hidden 56/44 prototype (replaced by this module).
 --    gift_logs stays as a lightweight client event log (cost in tokens).
 -- ============================================================
+drop view if exists host_payouts;
 alter table gift_logs drop column if exists host_share;
 alter table gift_logs drop column if exists platform_share;
-drop view if exists host_payouts;
 
 -- Hosts/admins need an identity. Viewers stay 'viewer'.
 alter table profiles add column if not exists role text not null default 'viewer';
@@ -57,7 +57,7 @@ create table if not exists revenue_config_audit (
 
 -- Initial 50/50 (seed only if no active config exists).
 insert into revenue_config (host_pct, dev_pct, min_withdrawal_centavos, withdrawal_fee_centavos, is_active)
-select 50, 50, 50000, 0
+select 50, 50, 50000, 0, true
 where not exists (select 1 from revenue_config where is_active);
 
 -- ============================================================
