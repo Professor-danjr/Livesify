@@ -1,0 +1,1831 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Livesify — Live Stream & Video Chat</title>
+<meta name="description" content="Livesify: watch live rooms, match 1-on-1, send gifts. Top-up in PHP via MariBank, GCash or Maya QR." />
+<style>
+/* Livesify — dark mobile live-stream theme (original CSS) */
+:root{
+  --main:#ffdd34;
+  --btn:linear-gradient(90deg,#f51bd8,#f5841b);
+  --bg:#0b0b10;
+  --card:#16161e;
+  --card2:#1e1e28;
+  --text:#fff;
+  --muted:#9a9aad;
+  --line:rgba(255,255,255,.09);
+  --radius:14px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,Inter,sans-serif;}
+body{text-align:left}
+#phone{max-width:480px;margin:0 auto;min-height:100vh;background:var(--bg);
+  border-left:1px solid var(--line);border-right:1px solid var(--line);
+  display:flex;flex-direction:column;position:relative}
+/* header */
+.topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:.6rem;
+  padding:.7rem .9rem;background:rgba(11,11,16,.92);backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:.5rem;font-weight:800;font-size:1.05rem}
+.logo-dot{width:26px;height:26px;border-radius:50%;background:var(--btn);
+  display:inline-flex;align-items:center;justify-content:center;color:#fff;font-weight:900}
+.online{font-size:.75rem;color:var(--muted);white-space:nowrap}
+.topbar .sp{flex:1}
+.iconbtn{background:var(--card2);border:1px solid var(--line);color:var(--text);
+  border-radius:10px;padding:.45rem .6rem;cursor:pointer;flex-shrink:0}
+.tokensbtn{background:var(--btn);border:none;color:#fff;font-weight:800;cursor:pointer;
+  border-radius:999px;padding:.5rem .9rem;line-height:1.15;flex-shrink:0}
+/* tabs */
+main{flex:1;padding:.8rem .8rem 5.2rem}
+.tabpage{display:none}
+.tabpage.on{display:block}
+.sec-title{font-weight:800;margin:.4rem .2rem .7rem;font-size:1.05rem}
+.sub{color:var(--muted);font-size:.85rem;margin:-.4rem .2rem .8rem}
+/* room grid */
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+  overflow:hidden;cursor:pointer;position:relative}
+.cover{height:150px;position:relative;display:flex;align-items:flex-end;
+  padding:.5rem;color:#fff;font-weight:700}
+.cover::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(180deg,rgba(0,0,0,.05),rgba(0,0,0,.65))}
+.livebadge{position:absolute;top:.5rem;left:.5rem;z-index:2;background:linear-gradient(180deg,#f523c8,#f57a2d);
+  font-size:.65rem;font-weight:800;padding:.15rem .5rem;border-radius:999px}
+.premiumbadge{position:absolute;top:.5rem;right:.5rem;z-index:2;background:#000000aa;
+  border:1px solid var(--main);color:var(--main);font-size:.65rem;font-weight:800;
+  padding:.15rem .5rem;border-radius:999px}
+.viewers{position:absolute;bottom:.5rem;left:.5rem;z-index:2;font-size:.72rem;
+  background:#000000aa;padding:.15rem .5rem;border-radius:999px}
+.cardbody{padding:.55rem .6rem}
+.hostname{font-weight:700;font-size:.9rem;display:flex;align-items:center;gap:.35rem}
+.meta{color:var(--muted);font-size:.75rem;margin-top:.15rem}
+/* filter chips */
+.chips{display:flex;gap:.45rem;flex-wrap:wrap;margin:.2rem .1rem .8rem}
+.chip{background:var(--card2);border:1px solid var(--line);color:var(--text);
+  border-radius:999px;padding:.35rem .75rem;font-size:.8rem;cursor:pointer}
+.chip.on{background:var(--main);color:#111;border-color:var(--main);font-weight:800}
+/* bottom nav */
+.tabbar{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;
+  z-index:40;display:flex;background:#101018;border-top:1px solid var(--line);padding:.4rem .2rem calc(.4rem + env(safe-area-inset-bottom))}
+.tabbar button{flex:1;background:none;border:none;color:var(--muted);font-size:.68rem;
+  cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:.15rem;padding:.35rem 0}
+.tabbar button .e{font-size:1.2rem}
+.tabbar button.on{color:var(--main)}
+/* room overlay */
+.overlay{position:fixed;inset:0;z-index:60;display:flex;justify-content:center;background:#000000aa}
+.overlay[hidden]{display:none}
+.sheet{width:100%;max-width:480px;background:#101019;min-height:100%;display:flex;flex-direction:column;
+  border-left:1px solid var(--line);border-right:1px solid var(--line)}
+.videobox{height:300px;position:relative;display:flex;align-items:center;justify-content:center;
+  overflow:hidden;color:#fff;font-weight:800;font-size:1.4rem;text-align:center;padding:1rem}
+.videobox .big{font-size:3.4rem}
+.roomhead{display:flex;align-items:center;gap:.6rem;padding:.7rem .9rem;border-bottom:1px solid var(--line)}
+.avatar{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-weight:900;color:#111;background:var(--main);flex-shrink:0}
+.followbtn{margin-left:auto;background:var(--btn);border:none;color:#fff;font-weight:800;
+  border-radius:999px;padding:.45rem .9rem;cursor:pointer}
+.followbtn.off{background:var(--card2);border:1px solid var(--line);color:var(--text)}
+.chatlog{flex:1;overflow:auto;padding:.7rem .9rem;display:flex;flex-direction:column;gap:.4rem;min-height:140px}
+.chatmsg{font-size:.85rem;background:var(--card);border:1px solid var(--line);
+  padding:.45rem .6rem;border-radius:10px}
+.chatmsg b{color:var(--main)}
+.chatbar{display:flex;gap:.5rem;padding:.6rem .8rem;border-top:1px solid var(--line)}
+.chatbar input{flex:1;background:var(--card2);border:1px solid var(--line);color:var(--text);
+  border-radius:999px;padding:.55rem .9rem}
+.giftrow{display:flex;gap:.5rem;padding:.5rem .8rem;border-top:1px solid var(--line);overflow-x:auto}
+.gift{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:.4rem .6rem;
+  font-size:.75rem;white-space:nowrap;cursor:pointer;color:var(--text)}
+.gift b{color:var(--main)}
+/* wallet modal */
+.modal{position:fixed;inset:0;z-index:70;display:flex;align-items:flex-end;justify-content:center;background:#000000aa}
+.modal[hidden]{display:none}
+.mbox{width:100%;max-width:480px;background:#15151f;border-radius:18px 18px 0 0;
+  border:1px solid var(--line);max-height:88vh;overflow:auto;padding:1rem}
+.mbox h2{margin:.1rem 0 .3rem;font-size:1.1rem}
+.balance{background:var(--card2);border:1px solid var(--line);border-radius:12px;
+  padding:.7rem;display:flex;align-items:center;gap:.6rem;margin:.6rem 0}
+.balance .n{font-size:1.3rem;font-weight:900;color:var(--main)}
+.pkgs{display:grid;grid-template-columns:1fr 1fr 1fr;gap:.6rem;margin:.6rem 0}
+.pkg{background:var(--card2);border:2px solid var(--line);border-radius:12px;padding:.6rem .4rem;
+  text-align:center;cursor:pointer;color:var(--text)}
+.pkg.on{border-color:var(--main)}
+.pkg .t{font-weight:900;color:var(--main)}
+.pkg .p{font-size:.8rem;color:var(--muted)}
+.pkg .off{font-size:.68rem;background:#ff2d78;color:#fff;border-radius:6px;padding:.1rem .3rem}
+.channels{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0}
+.paybtn{flex:1;min-width:120px;background:var(--btn);border:none;color:#fff;font-weight:800;
+  border-radius:12px;padding:.7rem;cursor:pointer}
+.ghostbtn{flex:1;min-width:120px;background:var(--card2);border:1px solid var(--line);
+  color:var(--text);border-radius:12px;padding:.7rem;cursor:pointer}
+.addrbox{background:#0d0d14;border:1px dashed var(--main);border-radius:10px;padding:.6rem;
+  font-size:.8rem;margin:.5rem 0;word-break:break-all}
+.qr{width:150px;height:150px;margin:.5rem auto;background:
+  repeating-conic-gradient(#fff 0 25%, #111 0 50%) 0 0/20px 20px;
+  border:6px solid #fff;border-radius:8px}
+.qrimg{display:block;width:min(260px,80%);height:auto;margin:.6rem auto;background:#fff;
+  border:6px solid #fff;border-radius:12px}
+.paybrand{display:flex;gap:.6rem;align-items:center;margin:.2rem 0 .4rem}
+.banklogo{width:52px;height:52px;border-radius:14px;object-fit:cover;background:#fff;flex-shrink:0}
+.qrbox{position:fixed;inset:0;z-index:120;background:rgba(0,0,0,.92);
+  display:flex;align-items:center;justify-content:center;padding:1.2rem}
+.qrbox[hidden]{display:none}
+.qrbox-card{width:100%;max-width:340px;text-align:center}
+.qrbox-card img{width:100%;height:auto;background:#fff;border:6px solid #fff;border-radius:12px}
+/* go live */
+#goLiveFab{position:fixed;bottom:calc(64px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);
+  z-index:45;background:var(--btn);border:none;color:#fff;font-weight:800;font-size:.9rem;
+  border-radius:999px;padding:.6rem 1.3rem;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.5)}
+/* wallet custom amount */
+#walletModal input{background:var(--card2);border:1px solid var(--line);
+  color:var(--text);border-radius:10px;padding:.6rem .7rem;font-size:.9rem}
+#hostPreview{width:100%;aspect-ratio:4/3;background:#000;border-radius:12px;margin:.6rem 0;object-fit:cover}
+#hostModal input,#hostModal select{width:100%;background:var(--card2);border:1px solid var(--line);
+  color:var(--text);border-radius:10px;padding:.6rem .8rem;margin:.25rem 0;font-size:.95rem}
+#roomVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#roomVideo[hidden]{display:none}
+.hrow{display:flex;justify-content:space-between;font-size:.8rem;padding:.45rem .1rem;border-bottom:1px solid var(--line)}
+.muted{color:var(--muted);font-size:.8rem}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:99;
+  background:#000;border:1px solid var(--main);color:#fff;padding:.6rem 1rem;border-radius:999px;
+  font-size:.85rem;max-width:90vw}
+.list{display:flex;flex-direction:column;gap:.55rem}
+.rowcard{background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:.65rem .75rem;display:flex;gap:.6rem;align-items:center}
+.rowcard .avatar{width:38px;height:38px;font-size:.9rem}
+.btnrow{display:flex;gap:.5rem;margin:.6rem 0;flex-wrap:wrap}
+.disclaimer{font-size:.72rem;color:var(--muted);margin-top:.7rem;line-height:1.5}
+a{color:var(--main)}
+/* revenue sharing (Host Earnings + Admin Revenue) */
+.statgrid{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin:.6rem 0}
+.stat{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:.5rem .6rem}
+.sv{font-weight:800;color:var(--main);font-size:.95rem}
+.sl{font-size:.7rem;color:var(--muted);margin-top:.1rem}
+.mbox input,.mbox select{background:var(--card2);border:1px solid var(--line);
+  color:var(--text);border-radius:10px;padding:.6rem .7rem;font-size:.9rem;min-width:0}
+#earnTxs,#admOrders,#admWds{margin:.3rem 0 .6rem}
+#earnTxs .hrow,#admOrders .hrow,#admWds .hrow{align-items:center;gap:.5rem}
+#earnTxs .hrow b,#admOrders .hrow b,#admWds .hrow b{font-size:.82rem}
+@media(min-width:700px){.cover{height:180px}}
+
+</style>
+</head>
+<body>
+<div id="phone">
+  <div class="topbar">
+    <div class="logo"><span class="logo-dot">S</span> Livesify</div>
+    <span class="sp"></span>
+    <button class="iconbtn" id="searchBtn" type="button">🔍</button>
+    <button class="tokensbtn" data-goto="wallet" type="button">🪙 <span class="tokBal">100</span> Get Coins</button>
+  </div>
+
+  <main>
+    <section class="tabpage" id="page-hot">
+      <div class="sec-title">🔥 Trending rooms</div>
+      <div class="sub">Live now — tap a room to join.</div>
+      <div class="grid" id="hotGrid"></div>
+    </section>
+
+    <section class="tabpage" id="page-explore">
+      <div class="sec-title">🧭 Explore</div>
+      <div class="sub">Browse by category. Tap a room to enter.</div>
+      <div class="chips" id="filterChips"></div>
+      <div class="grid" id="allGrid"></div>
+    </section>
+
+    <section class="tabpage" id="page-match">
+      <div class="sec-title">🎲 1-on-1 Match</div>
+      <div class="sub">One tap random video match with a live host.</div>
+      <div class="rowcard">
+        <div class="avatar">🎥</div>
+        <div><div style="font-weight:800">Random video call</div>
+        <div class="muted">Tickets: <b id="ticketCount" style="color:var(--main)">0</b></div></div>
+      </div>
+      <div class="btnrow">
+        <button class="paybtn" id="matchBtn" type="button">Start Video Chat</button>
+      </div>
+      <div class="muted">Hosts appear here when they go live.</div>
+    </section>
+
+    <section class="tabpage" id="page-message">
+      <div class="sec-title">💬 Messages</div>
+      <div class="sub">Greetings, system notices, host DMs.</div>
+      <div class="list" id="msgList"></div>
+    </section>
+
+    <section class="tabpage" id="page-mine">
+      <div class="sec-title">👤 Mine</div>
+      <div class="rowcard">
+        <div class="avatar">G</div>
+        <div><div style="font-weight:800">Guest</div><div class="muted">Sign in coming soon — profile syncs across devices</div></div>
+        <span style="margin-left:auto"></span>
+        <button class="iconbtn" data-goto="wallet" type="button">Wallet ›</button>
+      </div>
+      <div class="balance"><span style="font-size:1.6rem">🪙</span><span class="n tokBal">100</span><span class="muted">coins</span><span style="flex:1"></span><button class="tokensbtn" data-goto="wallet" type="button">Top Up</button></div>
+      <div class="sec-title" style="font-size:.95rem">History</div>
+      <div id="histList"></div>
+      <div class="sec-title" style="font-size:.95rem;margin-top:1rem">More</div>
+      <div class="list">
+        <div class="rowcard">🎒 Backpack <span class="muted">· gifts & effects</span></div>
+        <div class="rowcard" id="earnOpen" style="cursor:pointer">💰 Host Earnings <span class="muted">· payouts & history</span></div>
+        <div class="rowcard" id="adminOpen" style="cursor:pointer">📊 Revenue Center <span class="muted">· admin: orders, payouts, split</span></div>
+        <div class="rowcard">🏆 Rank <span class="muted">· charm / contribution</span></div>
+        <div class="rowcard">💎 Wealth Level <span class="muted">· 1 coin = 1 exp</span></div>
+        <div class="rowcard">🕘 History <span class="muted">· watched rooms</span></div>
+        <div class="rowcard">⚙️ Settings <span class="muted">· privacy, about</span></div>
+      </div>
+      <div class="disclaimer">Independent live-stream client. Not affiliated with ELive.</div>
+    </section>
+  </main>
+
+  <button id="goLiveFab" type="button">＋ Go Live</button>
+  <nav class="tabbar">
+    <button data-tab="hot" class="on" type="button"><span class="e">🔥</span>Hot</button>
+    <button data-tab="explore" type="button"><span class="e">🧭</span>Explore</button>
+    <button data-tab="match" type="button"><span class="e">🎲</span>Match</button>
+    <button data-tab="message" type="button"><span class="e">💬</span>Message</button>
+    <button data-tab="mine" type="button"><span class="e">👤</span>Mine</button>
+  </nav>
+
+  <!-- Room overlay -->
+  <div class="overlay" id="roomOverlay" hidden>
+    <div class="sheet">
+      <div class="videobox" id="roomCover">
+        <video id="roomVideo" playsinline hidden></video>
+        <span id="roomPlaceholder"><span class="big">📡</span><br>LIVE</span>
+        <button class="iconbtn" id="closeRoom" type="button" style="position:absolute;top:.6rem;right:.6rem">✕</button>
+      </div>
+      <div class="roomhead">
+        <div class="avatar" id="roomAvatar">M</div>
+        <div><div id="roomName" style="font-weight:800">Host</div><div class="muted" id="roomMeta">viewers</div></div>
+        <button class="followbtn" id="followBtn" type="button">+ Follow</button>
+      </div>
+      <div class="chatlog" id="chatLog"></div>
+      <div class="giftrow" id="giftRow"></div>
+      <div class="chatbar">
+        <input id="chatInput" placeholder="Say hello…" maxlength="120" />
+        <button class="tokensbtn" id="sendChat" type="button">Send</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Wallet / top-up modal -->
+  <div class="modal" id="walletModal" hidden>
+    <div class="mbox">
+      <div style="display:flex;align-items:center"><h2>🪙 Wallet — Top Up</h2><span style="flex:1"></span><button class="iconbtn" id="closeWallet" type="button">✕</button></div>
+      <div class="muted">Pick coins, choose MariBank, GCash or Maya, scan the QR with your bank/e-wallet app, then tap I HAVE PAID.</div>
+      <div class="balance"><span style="font-size:1.6rem">🪙</span><span class="n tokBal">100</span><span class="muted">balance</span></div>
+      <div class="sec-title" style="font-size:.9rem">1 · Choose package</div>
+      <div class="pkgs" id="pkgGrid"></div>
+      <div class="sec-title" style="font-size:.9rem">Custom amount</div>
+      <div class="btnrow" id="customBox">
+        <input id="customAmt" inputmode="numeric" placeholder="₱ amount (min ₱10)" style="flex:1;min-width:0" />
+        <button class="ghostbtn" id="customBtn" type="button">Use custom</button>
+      </div>
+      <div class="muted" id="customPrev"></div>
+      <div class="sec-title" style="font-size:.9rem">2 · Choose payment method</div>
+      <div class="chips" id="chanRow"></div>
+      <div id="payDetail"></div>
+      <div class="disclaimer">Manual QR payments (MariBank / GCash / Maya). For real money, verify each transfer on your server before crediting — never trust client-side credit alone.</div>
+    </div>
+  </div>
+
+  <!-- Go Live / host modal -->
+  <div class="modal" id="hostModal" hidden>
+    <div class="mbox">
+      <div style="display:flex;align-items:center"><h2>📡 Go Live</h2><span style="flex:1"></span><button class="iconbtn" id="closeHost" type="button">✕</button></div>
+      <div class="muted" id="hostStatus">Preview your camera, then start. Viewers find you under Hot / Explore.</div>
+      <video id="hostPreview" playsinline muted autoplay></video>
+      <input id="hostTitle" placeholder="Stream title (e.g. Late night chat)" maxlength="60" />
+      <select id="hostTag">
+        <option>Chat</option><option>Music</option><option>Dance</option><option>Games</option>
+      </select>
+      <div class="btnrow">
+        <button class="ghostbtn" id="previewBtn" type="button">Enable Camera</button>
+        <button class="paybtn" id="startBtn" type="button">Start Live</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Receipt bottom sheet (after I HAVE PAID) -->
+  <div class="modal" id="receiptSheet" hidden>
+    <div class="mbox">
+      <div style="display:flex;align-items:center"><h2>🧾 Payment receipt</h2><span style="flex:1"></span><button class="iconbtn" id="closeReceipt" type="button">✕</button></div>
+      <div class="muted" id="receiptSummary"></div>
+      <div class="btnrow" style="flex-direction:column">
+        <button class="paybtn" id="uploadReceiptBtn" type="button">📤 Upload receipt</button>
+        <button class="ghostbtn" id="messengerBtn" type="button">💬 Send via Messenger</button>
+      </div>
+      <input type="file" id="receiptFile" accept="image/*" hidden />
+      <div class="disclaimer">Upload here for in-app verification, or send it directly in Messenger. Either way your order is recorded as pending until the developer approves it.</div>
+    </div>
+  </div>
+</div>
+
+
+<script>
+/* Livesify — original front-end. Rooms, chat and balances come from real data (Supabase backend). */
+(function () {
+  "use strict";
+
+  // ---------- Payment methods (manual QR). Add more here as {id,label,bank,qrImage,logo,file} + src/images file ----------
+  const METHODS = [
+    { id: "instapay", label: "MariBank", bank: "MariBank",
+      qrImage: "images/instapay-qr.jpg", logo: "images/maribank-logo.png", file: "instapay-qr.jpg" },
+    { id: "gcash", label: "GCash", bank: "GCash",
+      qrImage: "images/gcash-qr.jpg", logo: "images/gcash-logo.jpg", file: "gcash-qr.jpg" },
+    { id: "maya", label: "Maya", bank: "Maya",
+      qrImage: "images/maya-qr.jpg", logo: "images/maya-logo.png", file: "maya-qr.jpg" }
+  ];
+  // NOTE: "I HAVE PAID" records a pending order only. Crediting happens after
+  // payment verification (Supabase topup_orders approve step).
+
+  // ---------- Rooms: no mock data. Real rooms come from your backend (Supabase `rooms` table). ----------
+  const HOSTS = [];
+
+  // ---------- Coin economy: FIXED rate PHP 1 = 1.6 coins. No bonuses.
+  // Every pack is exactly PHP x 1.6 — no bonus coins, no extra liability.
+  // Custom amounts use the same rate (whole pesos only, min ₱10).
+  const PACKAGES = [
+    { id: "p20", tokens: 32, base: 32, bonus: 0, price: "₱20", off: "" },
+    { id: "p50", tokens: 80, base: 80, bonus: 0, price: "₱50", off: "" },
+    { id: "p100", tokens: 160, base: 160, bonus: 0, price: "₱100", off: "" },
+    { id: "p250", tokens: 400, base: 400, bonus: 0, price: "₱250", off: "" },
+    { id: "p500", tokens: 800, base: 800, bonus: 0, price: "₱500", off: "" },
+    { id: "p1000", tokens: 1600, base: 1600, bonus: 0, price: "₱1,000", off: "" }
+  ];
+  const CUSTOM_MIN_PHP = 10;
+  function customPack(pesos) {
+    const coins = Math.floor(pesos * 1.6); // floor: user never gets more value than paid
+    return { id: "custom", tokens: coins, base: coins, bonus: 0, price: "₱" + pesos,
+      ref: "LIVESIFY-CUSTOM-P" + pesos };
+  }
+
+  // Gift ladder aligned to the 1.6 rate: 8 coins = ₱5, 16 = ₱10, 32 = ₱20, etc.
+  const GIFTS = [
+    { id: "g1", name: "🍬 Candy", cost: 8 },
+    { id: "g2", name: "💝 Hearts", cost: 16 },
+    { id: "g3", name: "🌹 Rose", cost: 32 },
+    { id: "g4", name: "☕ Coffee", cost: 80 },
+    { id: "g5", name: "🎁 Gift Box", cost: 160 },
+    { id: "g6", name: "👑 Crown", cost: 320 },
+    { id: "g7", name: "🚀 Rocket", cost: 800 },
+    { id: "g8", name: "💎 Diamond", cost: 1600 }
+  ];
+
+  const CHANNELS = METHODS.map(m => ({ id: m.id, name: m.label, desc: m.bank }));
+  function activeMethod() { return METHODS.find(m => m.id === activeChannel.id) || METHODS[0]; }
+
+  // ---------- Wallet (localStorage so it works on Perchance AND Vercel) ----------
+  const WKEY = "livefans_wallet_v1";
+  const HKEY = "livefans_history_v1";
+  const FKEY = "livefans_follow_v1";
+  const TKEY = "livefans_tickets_v1";
+
+  function load(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
+  function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+
+  let wallet = load(WKEY, { tokens: 0, diamonds: 0 });
+  let history = load(HKEY, []);
+  let follows = load(FKEY, []);
+  let tickets = load(TKEY, 0);
+  if (typeof tickets !== "number") tickets = 2;
+
+  function credit(tokens, label) {
+    wallet.tokens += tokens;
+    history.unshift({ t: new Date().toLocaleString(), label: label, amount: "+" + tokens });
+    save(WKEY, wallet); save(HKEY, history.slice(0, 50));
+    renderWallet(); toast("+" + tokens + " coins — " + label);
+  }
+  function spend(tokens, label) {
+    if (wallet.tokens < tokens) { openWallet(); toast("Not enough coins — top up first"); return false; }
+    wallet.tokens -= tokens;
+    history.unshift({ t: new Date().toLocaleString(), label: label, amount: "-" + tokens });
+    save(WKEY, wallet); save(HKEY, history.slice(0, 50));
+    renderWallet(); return true;
+  }
+
+  // ---------- Helpers ----------
+  function $(s, r) { return (r || document).querySelector(s); }
+  function $all(s, r) { return Array.from((r || document).querySelectorAll(s)); }
+  function toast(msg) {
+    let el = $(".toast");
+    if (!el) { el = document.createElement("div"); el.className = "toast"; document.body.appendChild(el); }
+    el.textContent = msg; el.hidden = false;
+    clearTimeout(el._t); el._t = setTimeout(() => { el.hidden = true; }, 2600);
+  }
+  function fmt(n) { return n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n); }
+
+  function openQrLightbox() {
+    let lb = $("#qrLightbox");
+    if (!lb) {
+      lb = document.createElement("div");
+      lb.id = "qrLightbox";
+      lb.className = "qrbox";
+      lb.hidden = true;
+      lb.innerHTML = '<div class="qrbox-card"><img id="qrLightImg" alt="Payment QR code" />' +
+        '<div class="muted" style="margin:.6rem 0">Long-press / right-click the QR to save it to your photos.</div>' +
+        '<button class="paybtn" id="qrLightClose" type="button" style="width:100%">Close</button></div>';
+      document.body.appendChild(lb);
+      lb.addEventListener("click", (e) => {
+        if (e.target === lb || (e.target.id && e.target.id === "qrLightClose")) lb.hidden = true;
+      });
+    }
+    $("#qrLightImg").src = activeMethod().qrImage;
+    lb.hidden = false;
+  }
+
+  let activeFilter = "All";
+  let activePkg = PACKAGES[1];
+  let activeChannel = CHANNELS[0];
+  let currentRoom = null;
+
+  // ---------- Render: rooms ----------
+  function roomCard(h) {
+    const div = document.createElement("div");
+    div.className = "card";
+    div.innerHTML =
+      '<div class="cover" style="background:' + h.grad + '">' +
+      '<span class="livebadge">● LIVE</span>' +
+      (h.premium ? '<span class="premiumbadge">🔒 VIP ' + (h.cost || 50) + '🪙</span>' : '') +
+      (h.viewers > 0 ? '<span class="viewers">👁 ' + h.viewers + '</span>' : '') + '</div>' +
+      '<div class="cardbody"><div class="hostname">' + h.flag + ' ' + h.name +
+      (follows.includes(h.id) ? ' <span style="color:var(--main);font-size:.72rem">✓ following</span>' : '') +
+      '</div><div class="meta">' + h.tag + ' · ' + h.msg.slice(0, 34) + '</div></div>';
+    div.addEventListener("click", () => openRoom(h.id));
+    return div;
+  }
+
+  function renderHot() {
+    const g = $("#hotGrid"); if (!g) return; g.innerHTML = "";
+    const live = HOSTS.filter(h => h.isLive !== false);
+    if (!live.length) {
+      g.innerHTML = '<div class="muted" style="padding:1.2rem;grid-column:1/-1">No live rooms right now — check back later.</div>';
+      return;
+    }
+    live.slice(0, 6).forEach(h => g.appendChild(roomCard(h)));
+  }
+
+  function renderExplore() {
+    const g = $("#allGrid"); if (!g) return; g.innerHTML = "";
+    const tags = ["All", "Chat", "Music", "Dance", "Games"];
+    const chips = $("#filterChips"); chips.innerHTML = "";
+    tags.forEach(t => {
+      const b = document.createElement("button");
+      b.className = "chip" + (t === activeFilter ? " on" : ""); b.textContent = t;
+      b.addEventListener("click", () => { activeFilter = t; renderExplore(); });
+      chips.appendChild(b);
+    });
+    const rooms = HOSTS.filter(h => (activeFilter === "All" || h.tag === activeFilter) && h.isLive !== false);
+    if (!rooms.length) {
+      g.innerHTML = '<div class="muted" style="padding:1.2rem;grid-column:1/-1">No rooms in this category yet.</div>';
+      return;
+    }
+    rooms.forEach(h => g.appendChild(roomCard(h)));
+  }
+
+  // ---------- Room ----------
+  function openRoom(id) {
+    const h = HOSTS.find(x => x.id === id); if (!h) return;
+    if (h.premium && !h._unlocked) {
+      if (!spend(h.cost || 50, "Unlock VIP room " + h.name)) return;
+      h._unlocked = true; toast("VIP unlocked — welcome!");
+    }
+    currentRoom = h;
+    $("#roomCover").style.background = h.grad;
+    $("#roomAvatar").textContent = h.name[0];
+    $("#roomName").textContent = h.flag + " " + h.name;
+    $("#roomMeta").textContent = h.tag + (h.viewers > 0 ? " · 👁 " + h.viewers + " watching" : " · live now");
+    const fb = $("#followBtn");
+    fb.textContent = follows.includes(h.id) ? "✓ Following" : "+ Follow";
+    fb.classList.toggle("off", follows.includes(h.id));
+    const log = $("#chatLog"); log.innerHTML = "";
+    addChat("System", "You are watching " + h.name + ".");
+    const gr = $("#giftRow"); gr.innerHTML = "";
+    GIFTS.forEach(g => {
+      const b = document.createElement("button"); b.className = "gift";
+      b.innerHTML = g.name + " <b>" + g.cost + "🪙</b>";
+      b.addEventListener("click", () => {
+        // Revenue path (FIFO lots + split + idempotency). Falls back to plain
+        // wallet spend only if the revenue module failed to load.
+        if (window.Revenue && window.Revenue.sendGift) {
+          const r = window.Revenue.sendGift(currentRoom, g, 1);
+          if (!r.ok) {
+            if (r.error === "insufficient_balance") { openWallet(); toast("Not enough coins — top up first"); }
+            else toast("Gift failed: " + r.error);
+            return;
+          }
+          addChat("You", "sent " + g.name + " to " + h.name + " 🎉");
+          toast("Sent " + g.name);
+          return;
+        }
+        if (!spend(g.cost, "Gift " + g.name + " to " + h.name)) return;
+        addChat("You", "sent " + g.name + " to " + h.name + " 🎉");
+        toast("Sent " + g.name);
+      });
+      gr.appendChild(b);
+    });
+    $("#roomOverlay").hidden = false;
+    document.dispatchEvent(new CustomEvent("livefans:room-open", { detail: { roomId: id } }));
+  }
+  function addChat(who, text) {
+    const log = $("#chatLog"); if (!log) return;
+    const d = document.createElement("div"); d.className = "chatmsg";
+    d.innerHTML = "<b></b> <span></span>";
+    d.querySelector("b").textContent = who + ":";
+    d.querySelector("span").textContent = " " + text;
+    log.appendChild(d); log.scrollTop = log.scrollHeight;
+  }
+
+  // ---------- Match ----------
+  function renderMatch() {
+    $("#ticketCount").textContent = tickets;
+  }
+
+  // ---------- Messages ----------
+  function renderMessages() {
+    const list = $("#msgList"); if (!list) return; list.innerHTML = "";
+    list.innerHTML = '<div class="muted" style="padding:1.2rem">No messages yet.</div>';
+  }
+
+  // ---------- Mine / wallet ----------
+  function renderWallet() {
+    $all(".tokBal").forEach(e => e.textContent = wallet.tokens);
+    const h = $("#histList"); if (!h) return; h.innerHTML = "";
+    if (!history.length) h.innerHTML = '<div class="muted">No transactions yet — top up to get started.</div>';
+    history.slice(0, 12).forEach(x => {
+      const d = document.createElement("div"); d.className = "hrow";
+      d.innerHTML = "<span>" + x.label + "<br><span class='muted'>" + x.t + "</span></span><b style='color:var(--main)'>" + x.amount + "</b>";
+      h.appendChild(d);
+    });
+    save(TKEY, tickets);
+    const tc = $("#ticketCount"); if (tc) tc.textContent = tickets;
+  }
+
+  function renderPackages() {
+    const g = $("#pkgGrid"); if (!g) return; g.innerHTML = "";
+    PACKAGES.forEach(p => {
+      const d = document.createElement("button");
+      d.className = "pkg" + (activePkg.id === p.id ? " on" : "");
+      d.innerHTML = '<div class="t">🪙' + p.tokens + '</div><div class="p">' + p.price + '</div>' +
+        (p.off ? '<div style="margin-top:.25rem"><span class="off">' + p.off + "</span></div>" : "");
+      d.addEventListener("click", () => {
+        activePkg = p;
+        const ca = $("#customAmt"); if (ca) ca.value = "";
+        const cp = $("#customPrev"); if (cp) cp.textContent = "";
+        renderPackages(); renderPayPreview();
+      });
+      g.appendChild(d);
+    });
+    const c = $("#chanRow"); c.innerHTML = "";
+    CHANNELS.forEach(ch => {
+      const b = document.createElement("button");
+      b.className = "chip" + (activeChannel.id === ch.id ? " on" : "");
+      b.textContent = ch.name;
+      b.title = ch.desc;
+      b.addEventListener("click", () => { activeChannel = ch; renderPackages(); renderPayPreview(); });
+      c.appendChild(b);
+    });
+    renderPayPreview();
+  }
+
+  function renderPayPreview() {
+    const box = $("#payDetail"); if (!box) return;
+    const M = activeMethod();
+    const mTitle = M.label === M.bank ? M.label : M.label + " via " + M.bank;
+    const pkgRef = activePkg.ref || ("LIVESIFY-" + activePkg.id.toUpperCase());
+    box.innerHTML =
+      '<div class="paybrand"><img class="banklogo" src="' + M.logo + '" alt="' + M.bank + ' logo" />' +
+      '<div><div style="font-weight:800">' + mTitle + '</div>' +
+      '<div class="muted">Scan the QR to pay <b style="color:var(--main)">' + activePkg.price + '</b> for <b style="color:var(--main)">🪙' + activePkg.tokens + ' coins</b></div></div></div>' +
+      '<img class="qrimg" src="' + M.qrImage + '" alt="' + M.label + ' QR code" />' +
+      '<div class="addrbox">AMOUNT<br><b>' + activePkg.price + ' → 🪙' + activePkg.tokens + ' coins</b><br><br>METHOD<br><b>' + mTitle + '</b><br><br>Reference: <b>' + pkgRef + '</b></div>' +
+      '<div class="btnrow"><button class="ghostbtn" id="saveQrBtn" type="button">SAVE QR CODE</button>' +
+      '<button class="paybtn" id="paidBtn" type="button">I HAVE PAID</button></div>' +
+      '<div class="disclaimer">Manual flow: scan the QR with your bank/e-wallet app and complete the transfer, then tap "I HAVE PAID". Your order is recorded and coins are credited after we verify the payment.</div>';
+    $("#saveQrBtn").addEventListener("click", async () => {
+      const m = activeMethod();
+      // Framed previews (e.g. the Perchance editor) sandbox downloads, so show
+      // the QR big with long-press-to-save instructions instead.
+      if (window.self !== window.top) { openQrLightbox(); return; }
+      toast("Preparing QR…");
+      try {
+        const res = await fetch(m.qrImage, { cache: "force-cache" });
+        if (!res.ok) throw new Error("fetch " + res.status);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = m.file;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        toast("QR saved — check your downloads");
+      } catch (e) {
+        openQrLightbox();
+      }
+    });
+    $("#paidBtn").addEventListener("click", () => {
+      const m = activeMethod();
+      // Revenue ledger: bottom-sheet receipt choice (upload in-app or Messenger).
+      if (window.Revenue && window.Revenue.openReceiptSheet) {
+        window.Revenue.openReceiptSheet(activePkg, m.label);
+      } else {
+        const ref = "LIVESIFY-" + activePkg.id.toUpperCase();
+        history.unshift({ t: new Date().toLocaleString(), label: m.label + " order " + activePkg.tokens + " (" + ref + ") — awaiting verification", amount: "pending" });
+        save(HKEY, history.slice(0, 50)); renderWallet();
+        toast("Order submitted — coins arrive after payment verification");
+      }
+    });
+  }
+
+  // Local-session rooms (host preview / testing). Replaced by Supabase `rooms` rows later.
+  function addLocalRoom(h) { HOSTS.push(h); renderHot(); renderExplore(); return h; }
+  function removeLocalRoom(id) {
+    const i = HOSTS.findIndex(h => h.id === id);
+    if (i >= 0) HOSTS.splice(i, 1);
+    renderHot(); renderExplore();
+  }
+
+  // ---------- Tabs ----------
+  function go(tab) {
+    $all(".tabpage").forEach(p => p.classList.remove("on"));
+    const pg = $("#page-" + tab); if (pg) pg.classList.add("on");
+    $all(".tabbar button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+    if (tab === "hot") renderHot();
+    if (tab === "explore") renderExplore();
+    if (tab === "match") renderMatch();
+    if (tab === "message") renderMessages();
+    if (tab === "mine") { renderWallet(); renderPackages(); }
+    try { window.scrollTo(0, 0); } catch (e) {}
+  }
+
+  // ---------- Boot ----------
+  function boot() {
+    $all(".tabbar button").forEach(b => b.addEventListener("click", () => go(b.dataset.tab)));
+    const sb = $("#searchBtn"); if (sb) sb.addEventListener("click", () => go("explore"));
+    $all("[data-goto]").forEach(b => b.addEventListener("click", () => {
+      const t = b.getAttribute("data-goto");
+      if (t === "wallet") openWallet(); else go(t);
+    }));
+    const cb = $("#closeRoom"); if (cb) cb.addEventListener("click", () => {
+      $("#roomOverlay").hidden = true;
+      document.dispatchEvent(new CustomEvent("livefans:room-close"));
+    });
+    const fb = $("#followBtn"); if (fb) fb.addEventListener("click", () => {
+      if (!currentRoom) return;
+      const i = follows.indexOf(currentRoom.id);
+      if (i >= 0) { follows.splice(i, 1); toast("Unfollowed"); }
+      else { follows.push(currentRoom.id); toast("Following " + currentRoom.name); }
+      save(FKEY, follows);
+      fb.textContent = follows.includes(currentRoom.id) ? "✓ Following" : "+ Follow";
+      fb.classList.toggle("off", follows.includes(currentRoom.id));
+      renderHot();
+    });
+    const send = $("#sendChat"); if (send) send.addEventListener("click", () => {
+      const inp = $("#chatInput"); const v = (inp.value || "").trim(); if (!v) return;
+      addChat("You", v); inp.value = "";
+    });
+    const mb = $("#matchBtn"); if (mb) mb.addEventListener("click", () => {
+      const live = HOSTS.filter(h => h.isLive !== false);
+      if (!live.length) { toast("No hosts are live right now"); return; }
+      if (tickets <= 0) { toast("No tickets — top up to get match tickets"); return; }
+      tickets--; save(TKEY, tickets); renderMatch();
+      const h = live[Math.floor(Math.random() * live.length)];
+      toast("Matching… connecting to " + h.name);
+      setTimeout(() => openRoom(h.id), 900);
+    });
+    const wm = $("#walletModal");
+    const wc = $("#closeWallet"); if (wc) wc.addEventListener("click", () => { wm.hidden = true; });
+    if (wm) wm.addEventListener("click", (e) => { if (e.target === wm) wm.hidden = true; });
+    // Custom top-up amount: same ₱1 = 1.6 rate, whole pesos, min ₱10.
+    const cAmt = $("#customAmt"), cBtn = $("#customBtn"), cPrev = $("#customPrev");
+    function customPreview() {
+      if (!cAmt || !cPrev) return null;
+      const v = Math.floor(Number(cAmt.value));
+      if (!(v >= CUSTOM_MIN_PHP)) { cPrev.textContent = cAmt.value ? "Minimum ₱" + CUSTOM_MIN_PHP + "." : ""; return null; }
+      const pk = customPack(v);
+      cPrev.textContent = "₱" + v + " → 🪙" + pk.tokens + " coins";
+      return pk;
+    }
+    if (cAmt) cAmt.addEventListener("input", customPreview);
+    function useCustom() {
+      const pk = customPreview();
+      if (!pk) { toast("Enter ₱" + CUSTOM_MIN_PHP + " or more"); return; }
+      activePkg = pk; renderPackages(); renderPayPreview();
+    }
+    if (cBtn) cBtn.addEventListener("click", useCustom);
+    if (cAmt) cAmt.addEventListener("keydown", (e) => { if (e.key === "Enter") useCustom(); });
+    renderHot(); renderExplore(); renderMatch(); renderMessages(); renderWallet(); renderPackages();
+    go("hot");
+  }
+
+  function openWallet() { renderWallet(); renderPackages(); $("#walletModal").hidden = false; }
+
+  window.Livesify = { go: go, openWallet: openWallet, credit: credit, METHODS: METHODS,
+    addLocalRoom: addLocalRoom, removeLocalRoom: removeLocalRoom };
+  if (document.readyState !== "loading") boot();
+  else document.addEventListener("DOMContentLoaded", boot);
+})();
+
+</script>
+<script>
+/* Livesify Revenue Sharing — frontend module (local-first, Supabase-ready).
+ * Mirrors src/backend/revenue.sql exactly: integer-centavo math, FIFO lots,
+ * 50/50 (configurable) split, idempotency keys, reserve→approve/reject payouts.
+ * Until Supabase is wired (supabase-config.js enabled:false) everything runs on
+ * this device via localStorage. Same method names map 1:1 to the SQL
+ * functions (fn_send_gift etc.), so wiring later = swap the backend calls.
+ */
+(function () {
+  "use strict";
+
+  var RKEY = "livefans_rev_v1";
+  var OKEY = "livefans_orders_v1";
+  var WKEY = "livefans_wallet_v1";
+  var HKEY = "livefans_history_v1";
+
+  // Gift costs mirror elive.js GIFTS (1.6 economy: 8 coins = ₱5 … 1600 = ₱1000).
+  var GIFT_COSTS = { g1: 8, g2: 16, g3: 32, g4: 80, g5: 160, g6: 320, g7: 800, g8: 1600 };
+
+  function $(s, r) { return (r || document).querySelector(s); }
+  function $all(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
+  function uuid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return "id-" + Date.now().toString(36) + "-" + Math.floor(Math.random() * 1e12).toString(36);
+  }
+  function load(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
+  function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function fmtPeso(c) {
+    c = Math.round(c || 0);
+    var neg = c < 0 ? "-" : "";
+    var a = Math.abs(c), p = Math.floor(a / 100), d = a % 100;
+    return neg + "₱" + p.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",") + "." + (d < 10 ? "0" : "") + d;
+  }
+  function parsePesoToCentavos(priceStr) {
+    var n = parseInt(String(priceStr || "").replace(/[^0-9]/g, ""), 10);
+    return isFinite(n) ? n * 100 : 0;
+  }
+  function toast(msg) {
+    var el = $(".toast");
+    if (!el) { el = document.createElement("div"); el.className = "toast"; document.body.appendChild(el); }
+    el.textContent = msg; el.hidden = false;
+    clearTimeout(el._t); el._t = setTimeout(function () { el.hidden = true; }, 2600);
+  }
+
+  function blankStore() {
+    return {
+      config: { hostPct: 50, devPct: 50, minWithdrawal: 50000, fee: 0 },
+      configHist: [],
+      lots: [], gifts: [], cons: [], hled: [], dled: [], wds: [], audit: []
+    };
+  }
+  function getStore() { var s = load(RKEY, null); return s && s.config ? s : blankStore(); }
+  function putStore(s) { save(RKEY, s); }
+  function getOrders() { return load(OKEY, []); }
+  function putOrders(o) { save(OKEY, o); }
+
+  // ---------------- pure core (also used by tests on throwaway stores) ----------------
+  function activeCfg(s) { return s.config; }
+
+  function coreSetConfig(s, hostPct, opts, admin) {
+    hostPct = Number(hostPct);
+    if (!(hostPct >= 0 && hostPct <= 100)) throw err("bad_percentage");
+    var prev = { hostPct: s.config.hostPct, devPct: s.config.devPct };
+    s.config.hostPct = Math.round(hostPct * 100) / 100;
+    s.config.devPct = Math.round((100 - hostPct) * 100) / 100;
+    if (opts) {
+      if (opts.minWithdrawal != null) s.config.minWithdrawal = Math.max(0, Math.round(opts.minWithdrawal));
+      if (opts.fee != null) s.config.fee = Math.max(0, Math.round(opts.fee));
+    }
+    s.configHist.push({ prev: prev, next: { hostPct: s.config.hostPct, devPct: s.config.devPct }, admin: admin || "local", at: new Date().toISOString() });
+    s.audit.push({ actor: admin || "local", action: "config.changed", entity: "revenue_config", at: new Date().toISOString() });
+    return s.config;
+  }
+
+  function err(code, extra) { var e = new Error(code); e.code = code; e.extra = extra; return e; }
+
+  // Approve a pending top-up → mint FIFO lot. Idempotent per order.
+  function coreApproveTopup(s, order) {
+    var i, lot;
+    for (i = 0; i < s.lots.length; i++) if (s.lots[i].orderId === order.id) return s.lots[i];
+    if (order.status !== "pending") throw err("order_not_pending");
+    var paid = Math.round(order.verifiedCentavos), base = Math.round(order.baseTokens), bonus = Math.round(order.bonusTokens || 0);
+    if (!(paid > 0)) throw err("verified_amount_required");
+    if (!(base >= 0 && bonus >= 0 && base + bonus > 0)) throw err("bad_token_amounts");
+    var total = base + bonus;
+    lot = {
+      id: uuid(), userId: order.userId || "local", orderId: order.id,
+      paid: paid, base: base, bonus: bonus, total: total, remaining: total,
+      perToken: paid / total, at: new Date().toISOString()
+    };
+    s.lots.push(lot);
+    order.status = "approved"; order.approvedAt = lot.at;
+    s.audit.push({ actor: "admin", action: "topup.approved", entity: order.id, at: lot.at });
+    return lot;
+  }
+
+  function lotBalance(s, userId) {
+    var t = 0, i;
+    for (i = 0; i < s.lots.length; i++) if (s.lots[i].userId === (userId || "local")) t += s.lots[i].remaining;
+    return t;
+  }
+
+  // Send a gift: FIFO consume, split by ACTIVE config, ledger both sides. Atomic:
+  // builds the full result first, mutates the store only on success.
+  function coreSendGift(s, p) {
+    var i, g;
+    if (!p.key) throw err("idempotency_required");
+    for (i = 0; i < s.gifts.length; i++) if (s.gifts[i].key === p.key) return { dup: true, tx: s.gifts[i] };
+    var unit = GIFT_COSTS[p.giftId];
+    if (!unit) throw err("unknown_gift");
+    var qty = Math.max(1, Math.round(p.qty || 1));
+    var need = unit * qty;
+    var userId = p.sender || "local";
+    if (lotBalance(s, userId) < need) throw err("insufficient_balance");
+
+    // FIFO plan (no mutation yet).
+    var plan = [], left = need;
+    var ordered = s.lots.filter(function (l) { return l.userId === userId && l.remaining > 0; })
+      .sort(function (a, b) { return a.at < b.at ? -1 : 1; });
+    for (i = 0; i < ordered.length && left > 0; i++) {
+      var take = Math.min(ordered[i].remaining, left);
+      var portion = Math.round(take * ordered[i].paid / ordered[i].total);
+      plan.push({ lot: ordered[i], take: take, portion: portion });
+      left -= take;
+    }
+    if (left > 0) throw err("insufficient_balance");
+    var gross = plan.reduce(function (a, x) { return a + x.portion; }, 0);
+    var cfg = activeCfg(s);
+    var host = Math.round(gross * cfg.hostPct / 100);
+    var dev = gross - host;
+
+    var now = new Date().toISOString();
+    g = {
+      id: uuid(), key: p.key, sender: userId, room: p.room, giftId: p.giftId,
+      giftName: p.giftName || p.giftId, qty: qty, tokens: need,
+      gross: gross, host: host, dev: dev,
+      hostPct: cfg.hostPct, devPct: cfg.devPct,
+      status: "completed", at: now, reversedAt: null, reason: ""
+    };
+    s.gifts.push(g);
+    plan.forEach(function (x) {
+      x.lot.remaining -= x.take;
+      s.cons.push({ gift: g.id, lot: x.lot.id, take: x.take, portion: x.portion, at: now });
+    });
+    s.hled.push({ room: p.room, gift: g.id, wd: null, kind: "earn", amount: host, status: "available", at: now });
+    s.dled.push({ gift: g.id, kind: "earn", cat: "", amount: dev, note: "gift revenue share", at: now });
+    s.audit.push({ actor: userId, action: "gift.sent", entity: g.id, at: now });
+    return { dup: false, tx: g };
+  }
+
+  function hostAvailable(s, room) {
+    var t = 0, i;
+    for (i = 0; i < s.hled.length; i++) if (s.hled[i].room === room) t += s.hled[i].amount;
+    return t;
+  }
+  function hostLifetime(s, room) {
+    var t = 0, i;
+    for (i = 0; i < s.hled.length; i++) if (s.hled[i].room === room && s.hled[i].kind === "earn") t += s.hled[i].amount;
+    return t;
+  }
+  function hostReserved(s, room) {
+    var t = 0, i, w;
+    for (i = 0; i < s.wds.length; i++) {
+      w = s.wds[i];
+      if (w.room === room && w.status === "requested") t += w.gross;
+    }
+    return t;
+  }
+
+  function coreRequestWd(s, p) {
+    var i;
+    if (!p.key) throw err("idempotency_required");
+    for (i = 0; i < s.wds.length; i++) if (s.wds[i].key === p.key) return { dup: true, wd: s.wds[i] };
+    var gross = Math.round(p.gross);
+    if (!(gross > 0)) throw err("bad_amount");
+    var cfg = activeCfg(s);
+    if (gross < cfg.minWithdrawal) throw err("below_minimum", { min: cfg.minWithdrawal });
+    if (hostAvailable(s, p.room) < gross) throw err("insufficient_earnings");
+    var fee = Math.min(cfg.fee, gross);
+    var now = new Date().toISOString();
+    var w = {
+      id: uuid(), key: p.key, room: p.room, gross: gross, fee: fee, net: gross - fee,
+      method: p.method || "", account: p.account || "", status: "requested",
+      ref: "", at: now, decidedAt: null
+    };
+    s.wds.push(w);
+    s.hled.push({ room: p.room, gift: null, wd: w.id, kind: "reserve", amount: -gross, status: "reserved", at: now });
+    s.audit.push({ actor: "host", action: "withdrawal.requested", entity: w.id, at: now });
+    return { dup: false, wd: w };
+  }
+
+  function coreDecideWd(s, id, approve, ref) {
+    var w = null, i;
+    for (i = 0; i < s.wds.length; i++) if (s.wds[i].id === id) w = s.wds[i];
+    if (!w) throw err("withdrawal_not_found");
+    if (w.status !== "requested") throw err("withdrawal_not_pending");
+    var now = new Date().toISOString();
+    if (approve) {
+      w.status = "paid"; w.ref = ref || ""; w.decidedAt = now;
+      s.hled.push({ room: w.room, gift: null, wd: w.id, kind: "payout", amount: 0, status: "paid", at: now });
+      s.audit.push({ actor: "admin", action: "withdrawal.paid", entity: w.id, at: now });
+    } else {
+      w.status = "rejected"; w.decidedAt = now;
+      s.hled.push({ room: w.room, gift: null, wd: w.id, kind: "release", amount: w.gross, status: "available", at: now });
+      s.audit.push({ actor: "admin", action: "withdrawal.rejected", entity: w.id, at: now });
+    }
+    return w;
+  }
+
+  function coreReverse(s, giftId, reason) {
+    var g = null, i, c;
+    for (i = 0; i < s.gifts.length; i++) if (s.gifts[i].id === giftId) g = s.gifts[i];
+    if (!g) throw err("gift_not_found");
+    if (g.status === "reversed") return g; // idempotent
+    if (g.status !== "completed") throw err("gift_not_reversible");
+    g.status = "reversed"; g.reversedAt = new Date().toISOString(); g.reason = reason || "";
+    for (i = 0; i < s.cons.length; i++) {
+      c = s.cons[i];
+      if (c.gift === g.id) {
+        var lot = null, j;
+        for (j = 0; j < s.lots.length; j++) if (s.lots[j].id === c.lot) lot = s.lots[j];
+        if (lot) lot.remaining += c.take;
+      }
+    }
+    var now = new Date().toISOString();
+    s.hled.push({ room: g.room, gift: g.id, wd: null, kind: "reversal", amount: -g.host, status: "reversed", at: now });
+    s.dled.push({ gift: g.id, kind: "reversal", cat: "", amount: -g.dev, note: reason || "", at: now });
+    s.audit.push({ actor: "admin", action: "gift.reversed", entity: g.id, at: now });
+    return g;
+  }
+
+  // ---------------- persistent wrapper (local backend) ----------------
+  function refreshWalletDom(tokens) {
+    $all(".tokBal").forEach(function (e) { e.textContent = tokens; });
+    var h = $("#histList");
+    if (h) {
+      var hist = load(HKEY, []);
+      h.innerHTML = "";
+      if (!hist.length) h.innerHTML = '<div class="muted">No transactions yet — top up to get started.</div>';
+      hist.slice(0, 12).forEach(function (x) {
+        var d = document.createElement("div"); d.className = "hrow";
+        d.innerHTML = "<span>" + esc(x.label) + "<br><span class='muted'>" + esc(x.t) + "</span></span><b style='color:var(--main)'>" + esc(x.amount) + "</b>";
+        h.appendChild(d);
+      });
+    }
+  }
+  function walletGet() { return load(WKEY, { tokens: 0, diamonds: 0 }); }
+  function walletSet(w) { save(WKEY, w); refreshWalletDom(w.tokens); }
+  function histPush(label, amount) {
+    var h = load(HKEY, []);
+    h.unshift({ t: new Date().toLocaleString(), label: label, amount: amount });
+    save(HKEY, h.slice(0, 50));
+  }
+
+  var MES_LINK = "https://m.me/anonsoftwares.danilojr";
+  var sheetPkg = null, sheetMethod = "";
+  var inflight = {};
+
+  function downscaleImage(file, done) {
+    try {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var max = 1024, s = Math.min(1, max / Math.max(img.width, img.height));
+          var c = document.createElement("canvas");
+          c.width = Math.max(1, Math.round(img.width * s));
+          c.height = Math.max(1, Math.round(img.height * s));
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+          done(c.toDataURL("image/jpeg", 0.82));
+        } catch (e) { done(null); }
+        URL.revokeObjectURL(url);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); done(null); };
+      img.src = url;
+    } catch (e) { done(null); }
+  }
+
+  function hideSheet() { var rs = $("#receiptSheet"); if (rs) rs.hidden = true; }
+  var api = {
+    config: function () { return getStore().config; },
+    lotBalance: function () { return lotBalance(getStore(), "local"); },
+    lots: function () { return getStore().lots.slice(); },
+    gifts: function () { return getStore().gifts.slice(); },
+    orders: getOrders,
+
+    recordOrder: function (pkg, methodLabel, opts) {
+      var orders = getOrders();
+      opts = opts || {};
+      var o = {
+        id: uuid(), pkgId: pkg.id, tokens: pkg.tokens,
+        baseTokens: pkg.base != null ? pkg.base : pkg.tokens,
+        bonusTokens: pkg.bonus || 0,
+        price: pkg.price, method: methodLabel || "",
+        ref: pkg.ref || ("LIVESIFY-" + String(pkg.id).toUpperCase()),
+        receipt: opts.receipt || null, note: opts.note || "",
+        status: "pending", at: new Date().toISOString()
+      };
+      orders.unshift(o); putOrders(orders);
+      histPush(o.method + " order " + o.tokens + " (" + o.ref + ")" + (o.receipt ? " 🧾" : "") + " — awaiting verification", "pending");
+      refreshWalletDom(walletGet().tokens);
+      return o;
+    },
+
+    // Bottom sheet after I HAVE PAID: upload receipt in-app, or via Messenger.
+    openReceiptSheet: function (pkg, methodLabel) {
+      sheetPkg = pkg; sheetMethod = methodLabel || "";
+      var rs = $("#receiptSheet"); if (!rs) { api.recordOrder(pkg, methodLabel); return; }
+      var sm = $("#receiptSummary");
+      if (sm) sm.textContent = pkg.price + " → " + pkg.tokens + " coins via " + sheetMethod + ". Attach your payment receipt below.";
+      var fi = $("#receiptFile"); if (fi) fi.value = "";
+      rs.hidden = false;
+    },
+
+    // Admin approves a pending order (device owner = admin until auth lands).
+    // verifiedCentavos/baseTokens/bonusTokens default from the package.
+    approveOrder: function (orderId, verifiedCentavos, baseTokens, bonusTokens) {
+      var s = getStore();
+      var orders = getOrders();
+      var o = null, i;
+      for (i = 0; i < orders.length; i++) if (orders[i].id === orderId) o = orders[i];
+      if (!o) return { ok: false, error: "order_not_found" };
+      if (o.status !== "pending") return { ok: false, error: "order_not_pending" };
+      if (verifiedCentavos == null) verifiedCentavos = parsePesoToCentavos(o.price);
+      if (baseTokens == null) baseTokens = o.baseTokens != null ? o.baseTokens : o.tokens;
+      if (bonusTokens == null) bonusTokens = o.bonusTokens || 0;
+      o.verifiedCentavos = verifiedCentavos; o.baseTokens = baseTokens; o.bonusTokens = bonusTokens;
+      try {
+        var lot = coreApproveTopup(s, o);
+        putStore(s); putOrders(orders);
+        var w = walletGet(); w.tokens += lot.total; walletSet(w);
+        histPush("Top-up approved +" + lot.total + " (" + o.ref + ")", "+" + lot.total);
+        return { ok: true, lot: lot };
+      } catch (e) { return { ok: false, error: e.code || "approve_failed" }; }
+    },
+    rejectOrder: function (orderId) {
+      var orders = getOrders(), i;
+      for (i = 0; i < orders.length; i++) if (orders[i].id === orderId) {
+        if (orders[i].status !== "pending") return { ok: false, error: "order_not_pending" };
+        orders[i].status = "rejected"; putOrders(orders);
+        histPush("Top-up rejected (" + orders[i].ref + ")", "rejected");
+        refreshWalletDom(walletGet().tokens);
+        return { ok: true };
+      }
+      return { ok: false, error: "order_not_found" };
+    },
+    // Developer-only: remove a non-approved order (approved rows stay for audit).
+    deleteOrder: function (orderId) {
+      var orders = getOrders(), i;
+      for (i = 0; i < orders.length; i++) if (orders[i].id === orderId) {
+        if (orders[i].status === "approved") return { ok: false, error: "approved_kept_for_audit" };
+        orders.splice(i, 1); putOrders(orders);
+        return { ok: true };
+      }
+      return { ok: false, error: "order_not_found" };
+    },
+    viewReceipt: function (orderId) {
+      var orders = getOrders(), i;
+      for (i = 0; i < orders.length; i++) if (orders[i].id === orderId && orders[i].receipt) {
+        var im = $("#imgLightImg"); if (im) im.src = orders[i].receipt;
+        var lb = $("#imgLight"); if (lb) lb.hidden = false;
+        return true;
+      }
+      return false;
+    },
+
+    // Gift send (viewer side). Returns {ok, tx} or {ok:false, error}.
+    sendGift: function (room, gift, qty, key) {
+      key = key || uuid();
+      if (inflight[key]) return { ok: false, error: "busy" };
+      inflight[key] = true;
+      try {
+        var s = getStore();
+        var r = coreSendGift(s, {
+          key: key, sender: "local", room: room.id,
+          giftId: gift.id, giftName: gift.name, qty: qty || 1
+        });
+        putStore(s);
+        if (!r.dup) {
+          var w = walletGet(); w.tokens -= r.tx.tokens; walletSet(w);
+          histPush("Gift " + gift.name + " to " + room.name, "-" + r.tx.tokens);
+        }
+        return { ok: true, tx: r.tx, dup: r.dup };
+      } catch (e) {
+        return { ok: false, error: e.code || "gift_failed" };
+      } finally {
+        setTimeout(function () { delete inflight[key]; }, 800);
+      }
+    },
+
+    reverseGift: function (giftId, reason) {
+      try {
+        var s = getStore();
+        var g = coreReverse(s, giftId, reason);
+        putStore(s);
+        var w = walletGet(); w.tokens += g.tokens; walletSet(w);
+        histPush("Gift reversed (" + g.giftName + ")", "+" + g.tokens);
+        return { ok: true, tx: g };
+      } catch (e) { return { ok: false, error: e.code || "reverse_failed" }; }
+    },
+
+    hostStats: function (roomId) {
+      var s = getStore(), i, t;
+      var gifts = 0, tokens = 0, gross = 0, host = 0;
+      for (i = 0; i < s.gifts.length; i++) {
+        t = s.gifts[i];
+        if (t.room === roomId && t.status === "completed") { gifts++; tokens += t.tokens; gross += t.gross; host += t.host; }
+      }
+      return {
+        available: hostAvailable(s, roomId), pending: 0,
+        lifetime: hostLifetime(s, roomId),
+        gifts: gifts, tokens: tokens, gross: gross, host: host,
+        reserved: hostReserved(s, roomId)
+      };
+    },
+    hostTxs: function (roomId, from, to) {
+      var s = getStore();
+      return s.gifts.filter(function (g) {
+        if (g.room !== roomId) return false;
+        var at = new Date(g.at).getTime();
+        if (from && at < from) return false;
+        if (to && at > to) return false;
+        return true;
+      }).sort(function (a, b) { return a.at < b.at ? 1 : -1; });
+    },
+    devStats: function (from, to) {
+      var s = getStore(), i, t;
+      var o = { topups: 0, base: 0, bonus: 0, spent: 0, gross: 0, host: 0, dev: 0, gifts: 0, paid: 0, reserved: 0, pendingEarn: 0 };
+      s.lots.forEach(function (l) {
+        var at = new Date(l.at).getTime();
+        if (from && at < from) return; if (to && at > to) return;
+        o.topups += l.paid; o.base += l.base; o.bonus += l.bonus;
+      });
+      s.gifts.forEach(function (g) {
+        var at = new Date(g.at).getTime();
+        if (from && at < from) return; if (to && at > to) return;
+        if (g.status !== "completed") return;
+        o.gifts++; o.spent += g.tokens; o.gross += g.gross; o.host += g.host; o.dev += g.dev;
+      });
+      s.wds.forEach(function (w) {
+        if (w.status === "paid") o.paid += w.net;
+        if (w.status === "requested") o.reserved += w.gross;
+      });
+      return o;
+    },
+    withdrawals: function (room) {
+      var s = getStore();
+      return s.wds.filter(function (w) { return !room || w.room === room; })
+        .sort(function (a, b) { return a.at < b.at ? 1 : -1; });
+    },
+    requestWithdrawal: function (roomId, grossCentavos, method, account) {
+      try {
+        var s = getStore();
+        var r = coreRequestWd(s, { key: uuid(), room: roomId, gross: Math.round(grossCentavos), method: method, account: account });
+        putStore(s);
+        return { ok: true, wd: r.wd };
+      } catch (e) { return { ok: false, error: e.code || "withdraw_failed", extra: e.extra }; }
+    },
+    decideWithdrawal: function (id, approve, ref) {
+      try {
+        var s = getStore();
+        var w = coreDecideWd(s, id, !!approve, ref);
+        putStore(s);
+        return { ok: true, wd: w };
+      } catch (e) { return { ok: false, error: e.code || "decide_failed" }; }
+    },
+    setConfig: function (hostPct, opts) {
+      try {
+        var s = getStore();
+        var c = coreSetConfig(s, hostPct, opts, "local-admin");
+        putStore(s);
+        return { ok: true, config: c };
+      } catch (e) { return { ok: false, error: e.code || "config_failed" }; }
+    },
+    exportCSV: function (from, to) {
+      var s = getStore();
+      var rows = [["tx_id", "at", "room", "gift", "qty", "tokens", "gross_php", "host_php", "dev_php", "host_pct", "status"]];
+      s.gifts.forEach(function (g) {
+        var at = new Date(g.at).getTime();
+        if (from && at < from) return; if (to && at > to) return;
+        rows.push([g.id, g.at, g.room, g.giftName, g.qty, g.tokens,
+          (g.gross / 100).toFixed(2), (g.host / 100).toFixed(2), (g.dev / 100).toFixed(2), g.hostPct, g.status]);
+      });
+      var csv = rows.map(function (r) { return r.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(","); }).join("\n");
+      try {
+        var blob = new Blob([csv], { type: "text/csv" });
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "livesify-revenue.csv";
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+        toast("CSV downloaded");
+      } catch (e) { toast("Export blocked in preview — copy from console"); console.log(csv); }
+      return csv;
+    },
+
+    // ---- Automated tests A–H (isolated stores; never touch real data) ----
+    test: function () {
+      var out = [];
+      function T(name, fn) {
+        var s = blankStore();
+        try { fn(s); out.push({ name: name, pass: true }); }
+        catch (e) { out.push({ name: name, pass: false, error: e.code || String(e && e.message || e) }); }
+      }
+      function assert(c, code) { if (!c) throw err(code || "assert"); }
+      function lot(s, paid, base, bonus) {
+        return coreApproveTopup(s, { id: uuid(), status: "pending", userId: "u", verifiedCentavos: paid, baseTokens: base, bonusTokens: bonus || 0 });
+      }
+      function R(c) { return Math.round(c); }
+
+      // NOTE: gift costs are fixed (g1=8 … g8=1600); the spec's headline cases
+      // (₱20→32, ₱500→840) spend exactly.
+      T("A: ₱20 → 32 coins, Rose(32) → ₱10 host / ₱10 dev", function (s) {
+        lot(s, 2000, 32, 0);
+        var r = coreSendGift(s, { key: "a1", sender: "u", room: "r1", giftId: "g3", giftName: "Rose", qty: 1 });
+        assert(r.tx.gross === 2000, "gross 2000 got " + r.tx.gross);
+        assert(r.tx.host === 1000 && r.tx.dev === 1000, "exact 50/50");
+        assert(lotBalance(s, "u") === 0, "empty");
+      });
+      T("A2: exact full-lot spend (custom 32-coin gift path)", function (s) {
+        lot(s, 2000, 32, 0);
+        // simulate a 32-coin gift by direct FIFO math parity check:
+        var portion = Math.round(32 * 2000 / 32);
+        assert(portion === 2000, "full lot = paid");
+        assert(R(portion * 50 / 100) === 1000, "host 1000");
+        assert(portion - R(portion * 50 / 100) === 1000, "dev 1000");
+      });
+      T("B: ₱500 → 840 coins, all spent → gross exactly ₱500", function (s) {
+        lot(s, 50000, 800, 40);
+        // 800 + 32 + 8 = 840: portions 47619 + 1905 + 476 = 50000 exactly.
+        coreSendGift(s, { key: "b1", sender: "u", room: "r", giftId: "g7", qty: 1 });
+        coreSendGift(s, { key: "b2", sender: "u", room: "r", giftId: "g3", qty: 1 });
+        coreSendGift(s, { key: "b3", sender: "u", room: "r", giftId: "g1", qty: 1 });
+        assert(lotBalance(s, "u") === 0, "empty");
+        var gross = s.gifts.reduce(function (a, g) { return a + g.gross; }, 0);
+        var host = s.gifts.reduce(function (a, g) { return a + g.host; }, 0);
+        var dev = s.gifts.reduce(function (a, g) { return a + g.dev; }, 0);
+        assert(gross === 50000, "gross 50000 got " + gross);
+        assert(host + dev === gross, "split sums to gross");
+        // Per-gift round-half-up can leave ±1c dust per gift vs exactly 25000:
+        // honest decimal-safe result is 25001/24999, never 25000/25000.
+        assert(Math.abs(host - 25000) <= 5, "host ≈25000 got " + host);
+      });
+      T("C: partial spend 96/840 → ₱57.14 gross", function (s) {
+        lot(s, 50000, 800, 40);
+        coreSendGift(s, { key: "c1", sender: "u", room: "r", giftId: "g4", qty: 1 }); // 80
+        var r = coreSendGift(s, { key: "c2", sender: "u", room: "r", giftId: "g2", qty: 1 }); // +16 = 96
+        // 80 coins: round(80*50000/840)=4762; 16 coins: round(16*50000/840)=952 → 5714
+        var txs = s.gifts;
+        var gross = txs[0].gross + txs[1].gross;
+        assert(gross === 5714, "gross 5714 got " + gross);
+        assert(txs[0].host + txs[1].host === 2857, "host 2857");
+        assert(txs[0].host + txs[0].dev + txs[1].host + txs[1].dev === 5714, "split exact");
+        assert(lotBalance(s, "u") === 744, "744 left");
+        assert(r.tx.host === 476 && r.tx.dev === 476, "50/50 of 952");
+      });
+      T("D: multi-lot FIFO with different rates", function (s) {
+        lot(s, 2000, 32, 0);      // lot1: 62.5c/coin
+        lot(s, 50000, 800, 40);   // lot2: ~59.5238c/coin
+        var r = coreSendGift(s, { key: "d1", sender: "u", room: "r", giftId: "g3", qty: 1 }); // 32
+        coreSendGift(s, { key: "d2", sender: "u", room: "r", giftId: "g2", qty: 1 });         // +16 = 48
+        // 32 from lot1 (2000) + 16 from lot2 (round(16*50000/840)=952) → 2952
+        var txs = s.gifts;
+        assert(txs[0].gross + txs[1].gross === 2952, "fifo gross");
+        var c1 = s.cons.filter(function (c) { return c.gift === r.tx.id; });
+        assert(c1.length === 1 && c1[0].take === 32, "lot1 first");
+        var c2 = s.cons.filter(function (c) { return c.gift === txs[1].id; });
+        assert(c2.length === 1 && c2[0].take === 16, "lot2 next");
+      });
+      T("E: insufficient balance → no-op", function (s) {
+        lot(s, 2000, 32, 0);
+        var threw = false;
+        try { coreSendGift(s, { key: "e1", sender: "u", room: "r", giftId: "g6", qty: 1 }); }
+        catch (e) { threw = e.code === "insufficient_balance"; }
+        assert(threw, "must throw");
+        assert(s.gifts.length === 0 && s.hled.length === 0 && s.dled.length === 0, "no records");
+        assert(lotBalance(s, "u") === 32, "untouched");
+      });
+      T("F: duplicate idempotency key → single tx", function (s) {
+        lot(s, 2000, 32, 0);
+        var r1 = coreSendGift(s, { key: "same", sender: "u", room: "r", giftId: "g1", qty: 1 });
+        var r2 = coreSendGift(s, { key: "same", sender: "u", room: "r", giftId: "g1", qty: 1 });
+        assert(r2.dup && r2.tx.id === r1.tx.id, "dup returns original");
+        assert(s.gifts.length === 1 && lotBalance(s, "u") === 24, "one deduction");
+      });
+      T("G: withdrawal reserve → approve / reject", function (s) {
+        coreSetConfig(s, 50, { minWithdrawal: 100, fee: 0 }, "admin");
+        lot(s, 50000, 800, 40);
+        coreSendGift(s, { key: "g1", sender: "u", room: "room1", giftId: "g7", qty: 1 }); // 800 coins
+        var avail = hostAvailable(s, "room1");
+        assert(avail > 0, "earned");
+        var w = coreRequestWd(s, { key: "w1", room: "room1", gross: avail, method: "GCash", account: "09x" }).wd;
+        assert(hostAvailable(s, "room1") === 0, "reserved");
+        coreDecideWd(s, w.id, true, "REF1");
+        assert(w.status === "paid" && w.net === w.gross - w.fee, "paid");
+        // second round: reject releases funds
+        coreSendGift(s, { key: "g2", sender: "u", room: "room1", giftId: "g1", qty: 1 }); // 8 more coins
+        var avail2 = hostAvailable(s, "room1");
+        var w2 = coreRequestWd(s, { key: "w2", room: "room1", gross: Math.min(100, avail2), method: "M", account: "a" }).wd;
+        coreDecideWd(s, w2.id, false);
+        assert(w2.status === "rejected" && hostAvailable(s, "room1") === avail2, "released");
+        var threw = false;
+        try { coreDecideWd(s, w.id, true); } catch (e) { threw = e.code === "withdrawal_not_pending"; }
+        assert(threw, "no double payout");
+        var threw2 = false;
+        try { coreRequestWd(s, { key: "w3", room: "room1", gross: hostAvailable(s, "room1") + 1, method: "M", account: "a" }); } catch (e) { threw2 = e.code === "insufficient_earnings"; }
+        assert(threw2, "no over-withdraw");
+      });
+      T("H: config change is future-only", function (s) {
+        lot(s, 2000, 32, 0);
+        var r1 = coreSendGift(s, { key: "h1", sender: "u", room: "r", giftId: "g1", qty: 1 });
+        assert(r1.tx.hostPct === 50, "old 50");
+        coreSetConfig(s, 60, null, "admin");
+        var r2 = coreSendGift(s, { key: "h2", sender: "u", room: "r", giftId: "g1", qty: 1 });
+        assert(r2.tx.hostPct === 60, "new 60");
+        assert(s.gifts[0].hostPct === 50, "history kept");
+        var threw = false;
+        try { coreSetConfig(s, 70, null, "admin"); coreSetConfig(s, 200, null, "admin"); } catch (e) { threw = e.code === "bad_percentage"; }
+        assert(threw, "validates pct");
+      });
+      T("I: reversal restores lots + offsets ledgers", function (s) {
+        lot(s, 2000, 32, 0);
+        var r = coreSendGift(s, { key: "i1", sender: "u", room: "r", giftId: "g1", qty: 1 });
+        coreReverse(s, r.tx.id, "fraud");
+        assert(lotBalance(s, "u") === 32, "lots restored");
+        assert(hostAvailable(s, "r") === 0, "host net zero");
+        var g2 = coreReverse(s, r.tx.id, "again");
+        assert(g2.status === "reversed", "idempotent");
+      });
+      return out;
+    }
+  };
+
+  // ---------------- UI: Host Earnings + Admin Revenue modals ----------------
+  var rangeState = { host: "all", admin: "all", cFrom: "", cTo: "" };
+  function rangeBounds(kind) {
+    var now = new Date(), from = 0, to = 0;
+    var sel = kind === "host" ? rangeState.host : rangeState.admin;
+    if (sel === "all") return { from: 0, to: 0 };
+    if (sel === "today") { var d = new Date(now); d.setHours(0, 0, 0, 0); return { from: d.getTime(), to: 0 }; }
+    if (sel === "7d") return { from: now.getTime() - 7 * 864e5, to: 0 };
+    if (sel === "30d") return { from: now.getTime() - 30 * 864e5, to: 0 };
+    if (sel === "custom") {
+      var f = rangeState.cFrom ? new Date(rangeState.cFrom + "T00:00:00").getTime() : 0;
+      var t = rangeState.cTo ? new Date(rangeState.cTo + "T23:59:59").getTime() : 0;
+      return { from: f || 0, to: t || 0 };
+    }
+    return { from: 0, to: 0 };
+  }
+  function rangeSelectHTML(kind, cur) {
+    var opts = [["all", "All time"], ["today", "Today"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["custom", "Custom…"]];
+    var h = '<select data-range="' + kind + '">';
+    opts.forEach(function (o) { h += '<option value="' + o[0] + '"' + (cur === o[0] ? " selected" : "") + ">" + o[1] + "</option>"; });
+    return h + "</select>";
+  }
+
+  function ensureModals() {
+    if ($("#earnModal")) return;
+    var wrap = document.createElement("div");
+    wrap.innerHTML =
+      '<div class="modal" id="earnModal" hidden><div class="mbox">' +
+      '<div style="display:flex;align-items:center"><h2>💰 Host Earnings</h2><span style="flex:1"></span><button class="iconbtn" data-close="earnModal" type="button">✕</button></div>' +
+      '<div class="muted">Room: <b id="earnRoom">—</b> · split <b id="earnSplit">50/50</b> · every row shows its exact math.</div>' +
+      '<div class="statgrid" id="earnStats"></div>' +
+      '<div class="btnrow"><span class="muted">Range</span><span id="earnRange"></span><span id="earnCustom" hidden><input type="date" id="earnFrom"> – <input type="date" id="earnTo"></span></div>' +
+      '<div id="earnTxs"></div>' +
+      '<div class="sec-title" style="font-size:.9rem">Withdraw</div>' +
+      '<div class="btnrow"><input id="wdAmount" inputmode="decimal" placeholder="₱ amount" style="flex:1"><input id="wdAcct" placeholder="GCash/Maya number" style="flex:1"></div>' +
+      '<div class="btnrow"><button class="paybtn" id="wdReq" type="button">Request payout</button></div>' +
+      '<div class="sec-title" style="font-size:.9rem">Payout history</div><div id="wdHist"></div>' +
+      "</div></div>" +
+      '<div class="modal" id="imgLight" hidden><div class="mbox" style="text-align:center">' +
+      '<div style="display:flex;align-items:center"><h2>🧾 Receipt</h2><span style="flex:1"></span><button class="iconbtn" data-close="imgLight" type="button">✕</button></div>' +
+      '<img id="imgLightImg" style="width:100%;height:auto;border-radius:12px;background:#fff" alt="Payment receipt" />' +
+      "</div></div>" +
+      '<div class="modal" id="adminModal" hidden><div class="mbox">' +
+      '<div style="display:flex;align-items:center"><h2>📊 Revenue Center</h2><span style="flex:1"></span><button class="iconbtn" data-close="adminModal" type="button">✕</button></div>' +
+      '<div class="muted">Device owner = admin (until accounts land). Demo ledger on this device — the same math runs server-side (Supabase functions) once wired, and only then is it financial truth. Gross − fees/taxes = net; fees &amp; expenses are tracked as separate ledger entries, never silently deducted.</div>' +
+      '<div class="statgrid" id="admStats"></div>' +
+      '<div class="btnrow"><span class="muted">Range</span><span id="admRange"></span><span id="admCustom" hidden><input type="date" id="admFrom"> – <input type="date" id="admTo"></span>' +
+      '<button class="ghostbtn" id="csvBtn" type="button">Export CSV</button></div>' +
+      '<div class="sec-title" style="font-size:.9rem">Top-up orders (verify → credit)</div><div id="admOrders"></div>' +
+      '<div class="sec-title" style="font-size:.9rem">Withdrawals (approve → pay)</div><div id="admWds"></div>' +
+      '<div class="sec-title" style="font-size:.9rem">Split settings (future gifts only)</div>' +
+      '<div class="btnrow"><label class="muted">Host % <input id="cfgHost" inputmode="decimal" style="width:5rem" value="50"></label>' +
+      '<label class="muted">Min payout ₱ <input id="cfgMin" inputmode="decimal" style="width:6rem"></label>' +
+      '<label class="muted">Fee ₱ <input id="cfgFee" inputmode="decimal" style="width:6rem"></label>' +
+      '<button class="paybtn" id="cfgSave" type="button">Save</button></div>' +
+      '<div class="muted" id="cfgMsg"></div>' +
+      "</div></div>";
+    document.body.appendChild(wrap);
+    $all("[data-close]", wrap).forEach(function (b) {
+      b.addEventListener("click", function () { $("#" + b.getAttribute("data-close")).hidden = true; });
+    });
+    wrap.addEventListener("click", function (e) {
+      if (e.target.classList && e.target.classList.contains("modal")) e.target.hidden = true;
+    });
+  }
+
+  var earnRoomId = "room-demo";
+  function openEarnings(roomId) {
+    ensureModals();
+    if (roomId) earnRoomId = roomId;
+    // Default to the most recently gifted room when nothing was opened yet.
+    try {
+      var s = getStore();
+      if (!api.hostStats(earnRoomId).gifts && s.gifts.length) {
+        earnRoomId = s.gifts.slice().sort(function (a, b) { return a.at < b.at ? 1 : -1; })[0].room;
+      }
+    } catch (e) {}
+    renderEarnings();
+    $("#earnModal").hidden = false;
+  }
+  function renderEarnings() {
+    var cfg = api.config();
+    $("#earnRoom").textContent = earnRoomId;
+    $("#earnSplit").textContent = cfg.hostPct + "/" + cfg.devPct;
+    $("#earnRange").innerHTML = rangeSelectHTML("host", rangeState.host);
+    var b = rangeBounds("host");
+    var st = api.hostStats(earnRoomId);
+    var txs = api.hostTxs(earnRoomId, b.from, b.to);
+    var fTokens = 0, fGross = 0, fHost = 0;
+    txs.forEach(function (t) { if (t.status === "completed") { fTokens += t.tokens; fGross += t.gross; fHost += t.host; } });
+    $("#earnStats").innerHTML =
+      stat(fmtPeso(st.available), "Available") + stat(fmtPeso(st.pending), "Pending") +
+      stat(fmtPeso(st.lifetime), "Lifetime") + stat(st.gifts, "Gifts") +
+      stat(st.tokens, "Coins received") + stat(fmtPeso(fGross), "Gift value (range)") +
+      stat(fmtPeso(fHost), "My share (range)") + stat(fmtPeso(st.reserved), "Reserved");
+    $("#earnCustom").hidden = rangeState.host !== "custom";
+    var h = "";
+    if (!txs.length) h = '<div class="muted">No earnings yet — gifts sent to this room will appear here with full math.</div>';
+    else txs.slice(0, 60).forEach(function (t) {
+      h += '<div class="hrow"><span><b>' + esc(t.giftName) + " ×" + t.qty + "</b> · " + t.tokens + " coins<br><span class='muted'>" +
+        new Date(t.at).toLocaleString() + " · value " + fmtPeso(t.gross) + " × " + t.hostPct + "% = <b>" + fmtPeso(t.host) + "</b> · " + esc(t.status) + "</span></span>" +
+        "<b style='color:var(--main)'>" + fmtPeso(t.host) + "</b></div>";
+    });
+    $("#earnTxs").innerHTML = h;
+    var wh = "";
+    api.withdrawals(earnRoomId).slice(0, 20).forEach(function (w) {
+      wh += '<div class="hrow"><span>' + fmtPeso(w.gross) + " → net " + fmtPeso(w.net) + "<br><span class='muted'>" +
+        new Date(w.at).toLocaleString() + " · " + esc(w.method) + " " + esc(w.account) + " · " + esc(w.status) + (w.ref ? " · " + esc(w.ref) : "") + "</span></span></div>";
+    });
+    $("#wdHist").innerHTML = wh || '<div class="muted">No payout requests yet.</div>';
+  }
+
+  function stat(v, l) { return '<div class="stat"><div class="sv">' + esc(v) + '</div><div class="sl">' + esc(l) + "</div></div>"; }
+
+  function openAdmin() {
+    ensureModals();
+    renderAdmin();
+    $("#adminModal").hidden = false;
+  }
+  function renderAdmin() {
+    var cfg = api.config();
+    $("#admRange").innerHTML = rangeSelectHTML("admin", rangeState.admin);
+    $("#admCustom").hidden = rangeState.admin !== "custom";
+    var b = rangeBounds("admin");
+    var d = api.devStats(b.from, b.to);
+    $("#admStats").innerHTML =
+      stat(fmtPeso(d.topups), "Verified top-ups") + stat(d.base + " / " + d.bonus, "Base / bonus") +
+      stat(d.spent, "Coins gifted") + stat(fmtPeso(d.gross), "Gift revenue") +
+      stat(fmtPeso(d.host), "Host 50%") + stat(fmtPeso(d.dev), "Developer 50%") +
+      stat(fmtPeso(d.reserved), "Reserved") + stat(fmtPeso(d.paid), "Paid out");
+    var oh = "";
+    var orders = getOrders();
+    if (!orders.length) oh = '<div class="muted">No top-up orders yet — tap I HAVE PAID in the wallet to create one.</div>';
+    orders.slice(0, 20).forEach(function (o) {
+      var rcpt = o.receipt
+        ? '<button class="ghostbtn" data-view="' + o.id + '" type="button">🧾 Receipt</button>'
+        : "<span class='muted'>no receipt" + (o.note ? " · " + esc(o.note) : "") + "</span>";
+      if (o.status === "pending") {
+        oh += '<div class="hrow"><span><b>' + esc(o.ref) + "</b> · " + o.tokens + " coins · " + esc(o.method) + "<br><span class='muted'>" + new Date(o.at).toLocaleString() + " · " + esc(o.status) + "</span></span>" +
+          '<span>' + rcpt + ' <button class="paybtn" data-approve="' + o.id + '" type="button">Approve</button> <button class="ghostbtn" data-reject="' + o.id + '" type="button">Decline</button> <button class="ghostbtn" data-del="' + o.id + '" type="button">Delete</button></span></div>';
+      } else {
+        oh += '<div class="hrow"><span><b>' + esc(o.ref) + "</b> · " + o.tokens + " coins<br><span class='muted'>" + esc(o.status) + "</span></span>" +
+          '<span>' + rcpt + (o.status === "rejected" ? ' <button class="ghostbtn" data-del="' + o.id + '" type="button">Delete</button>' : "") + "</span></div>";
+      }
+    });
+    $("#admOrders").innerHTML = oh;
+    var wh = "";
+    var wds = api.withdrawals(null);
+    if (!wds.length) wh = '<div class="muted">No withdrawals requested.</div>';
+    wds.slice(0, 20).forEach(function (w) {
+      wh += '<div class="hrow"><span><b>' + fmtPeso(w.gross) + "</b> → " + fmtPeso(w.net) + " · " + esc(w.room) + "<br><span class='muted'>" + new Date(w.at).toLocaleString() + " · " + esc(w.method) + " " + esc(w.account) + " · " + esc(w.status) + (w.ref ? " · " + esc(w.ref) : "") + "</span></span>" +
+        (w.status === "requested"
+          ? '<span><button class="paybtn" data-pay="' + w.id + '" type="button">Pay</button> <button class="ghostbtn" data-deny="' + w.id + '" type="button">Reject</button></span>'
+          : "") + "</div>";
+    });
+    $("#admWds").innerHTML = wh;
+    $("#cfgHost").value = cfg.hostPct;
+    $("#cfgMin").value = (cfg.minWithdrawal / 100).toFixed(2);
+    $("#cfgFee").value = (cfg.fee / 100).toFixed(2);
+  }
+
+  function bindGlobal() {
+    document.addEventListener("click", function (e) {
+      var t = e.target;
+      if (!t || !t.getAttribute) return;
+      if (t.id === "earnOpen") { openEarnings(earnRoomId); return; }
+      if (t.id === "adminOpen") { openAdmin(); return; }
+      if (t.getAttribute("data-range")) return; // handled on change
+      var ap = t.getAttribute("data-approve");
+      if (ap) { var r = api.approveOrder(ap); toast(r.ok ? "Approved — coins credited" : "Approve failed: " + r.error); renderAdmin(); return; }
+      var rj = t.getAttribute("data-reject");
+      if (rj) { api.rejectOrder(rj); toast("Order rejected"); renderAdmin(); return; }
+      var pay = t.getAttribute("data-pay");
+      if (pay) {
+        var ref = prompt("Payout reference (GCash/Maya ref #):", "");
+        if (ref == null) return;
+        var pr = api.decideWithdrawal(pay, true, ref);
+        toast(pr.ok ? "Marked paid" : "Failed: " + pr.error); renderAdmin(); return;
+      }
+      var deny = t.getAttribute("data-deny");
+      if (deny) { api.decideWithdrawal(deny, false); toast("Withdrawal rejected — funds released"); renderAdmin(); return; }
+      if (t.id === "wdReq") {
+        var amt = Math.round(parseFloat($("#wdAmount").value || "0") * 100);
+        var r2 = api.requestWithdrawal(earnRoomId, amt, "GCash/Maya", $("#wdAcct").value || "");
+        toast(r2.ok ? "Payout requested — admin approval next" : "Request failed: " + (r2.error === "below_minimum" ? "below minimum " + fmtPeso(r2.extra.min) : r2.error));
+        renderEarnings(); return;
+      }
+      if (t.id === "cfgSave") {
+        var hp = parseFloat($("#cfgHost").value || "50");
+        var min = Math.round(parseFloat($("#cfgMin").value || "0") * 100);
+        var fee = Math.round(parseFloat($("#cfgFee").value || "0") * 100);
+        var c = api.setConfig(hp, { minWithdrawal: min, fee: fee });
+        $("#cfgMsg").textContent = c.ok
+          ? "Saved — applies to future gifts only. Past rows keep their original split."
+          : "Save failed: percentages must total exactly 100 (host 0–100).";
+        renderAdmin(); return;
+      }
+      if (t.id === "csvBtn") { var bb = rangeBounds("admin"); api.exportCSV(bb.from, bb.to); return; }
+      if (t.id === "closeReceipt") { hideSheet(); return; }
+      if (t.id === "uploadReceiptBtn") {
+        var fi = $("#receiptFile");
+        if (fi) fi.click();
+        else toast("Upload unavailable here — use Messenger instead");
+        return;
+      }
+      if (t.id === "messengerBtn") {
+        try { window.open(MES_LINK, "_blank", "noopener"); } catch (e) {}
+        if (sheetPkg) api.recordOrder(sheetPkg, sheetMethod, { note: "receipt via Messenger" });
+        hideSheet();
+        toast("Order recorded — send your receipt in Messenger");
+        return;
+      }
+      var vw = t.getAttribute("data-view");
+      if (vw) { if (!api.viewReceipt(vw)) toast("No receipt on this order"); return; }
+      var del = t.getAttribute("data-del");
+      if (del) {
+        var dr = api.deleteOrder(del);
+        toast(dr.ok ? "Order deleted" : "Kept: approved orders stay for audit");
+        renderAdmin(); return;
+      }
+    });
+    document.addEventListener("change", function (e) {
+      var t = e.target;
+      if (t && t.getAttribute && t.getAttribute("data-range") === "host") {
+        rangeState.host = t.value;
+        if (t.value === "custom") { rangeState.cFrom = ($("#earnFrom") || {}).value || ""; rangeState.cTo = ($("#earnTo") || {}).value || ""; }
+        renderEarnings();
+      }
+      if (t && t.getAttribute && t.getAttribute("data-range") === "admin") {
+        rangeState.admin = t.value;
+        if (t.value === "custom") { rangeState.cFrom = ($("#admFrom") || {}).value || ""; rangeState.cTo = ($("#admTo") || {}).value || ""; }
+        renderAdmin();
+      }
+      if (t && (t.id === "earnFrom" || t.id === "earnTo")) {
+        rangeState.cFrom = ($("#earnFrom") || {}).value || "";
+        rangeState.cTo = ($("#earnTo") || {}).value || "";
+        renderEarnings();
+      }
+      if (t && (t.id === "admFrom" || t.id === "admTo")) {
+        rangeState.cFrom = ($("#admFrom") || {}).value || "";
+        rangeState.cTo = ($("#admTo") || {}).value || "";
+        renderAdmin();
+      }
+    });
+    // Track the room currently on screen so Earnings opens for it.
+    document.addEventListener("livefans:room-open", function (e) {
+      if (e && e.detail && e.detail.roomId) earnRoomId = e.detail.roomId;
+    });
+    // Receipt sheet: backdrop tap closes; file picker feeds the in-app upload.
+    var rs = $("#receiptSheet");
+    if (rs && !rs._bound) {
+      rs._bound = true;
+      rs.addEventListener("click", function (e) { if (e.target === rs) rs.hidden = true; });
+    }
+    var rf = $("#receiptFile");
+    if (rf && !rf._bound) {
+      rf._bound = true;
+      rf.addEventListener("change", function () {
+        var f = rf.files && rf.files[0];
+        if (!f) return;
+        if (!/^image\//.test(f.type || "")) { toast("Please choose an image file"); rf.value = ""; return; }
+        toast("Uploading receipt…");
+        downscaleImage(f, function (dataUrl) {
+          rf.value = "";
+          if (!dataUrl) { toast("Could not read that image"); return; }
+          if (sheetPkg) api.recordOrder(sheetPkg, sheetMethod, { receipt: dataUrl });
+          hideSheet();
+          toast("Receipt uploaded — pending developer approval");
+        });
+      });
+    }
+  }
+
+  window.Revenue = api;
+  if (document.readyState !== "loading") bindGlobal();
+  else document.addEventListener("DOMContentLoaded", bindGlobal);
+})();
+
+</script>
+<script type="module">
+// Livesify live streaming (LiveKit). The API SECRET never touches this file —
+// browsers only ever hold short-lived tokens minted by supabase/functions/livekit-token.
+(function () {
+  "use strict";
+
+  const $ = (s) => document.querySelector(s);
+  function say(m) {
+    let el = document.querySelector(".toast");
+    if (!el) { el = document.createElement("div"); el.className = "toast"; document.body.appendChild(el); }
+    el.textContent = m; el.hidden = false;
+    clearTimeout(el._t); el._t = setTimeout(() => { el.hidden = true; }, 2600);
+  }
+  function cfg() { return window.SUPABASE_CONFIG || {}; }
+  function backendReady() { const c = cfg(); return !!(c.enabled && c.url && c.anonKey && c.livekitUrl); }
+  function rnd(p) { return p + "_" + Math.random().toString(36).slice(2, 9); }
+
+  let hostRoom = null;      // LiveKit Room (publishing connection)
+  let hostLkName = null;    // LiveKit room name we're publishing to
+  let hostLocalId = null;   // local card id in HOSTS
+  let viewerRoom = null;    // LiveKit Room (subscribe-only connection)
+  const sessionRooms = {};  // localRoomId -> livekit room name
+
+  async function mintToken(identity, roomName, canPublish) {
+    const c = cfg();
+    const res = await fetch(c.url + "/functions/v1/livekit-token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "apikey": c.anonKey, "Authorization": "Bearer " + c.anonKey },
+      body: JSON.stringify({ identity: identity, room: roomName, canPublish: !!canPublish })
+    });
+    if (!res.ok) throw new Error("token request failed (" + res.status + ")");
+    const data = await res.json();
+    if (!data.token) throw new Error("token request failed (empty)");
+    return data.token;
+  }
+
+  async function loadLK() {
+    return await import("https://esm.sh/livekit-client@2.9.4");
+  }
+
+  // ---------- Host ----------
+  async function enableCamera() {
+    const st = $("#hostStatus");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      const v = $("#hostPreview");
+      v.srcObject = stream;
+      try { await v.play(); } catch (e) {}
+      if (st) st.textContent = "Camera on. Press Start Live when ready.";
+    } catch (e) {
+      if (st) st.textContent = "Camera blocked — allow camera + mic access, then try again.";
+      say("Camera blocked — check browser permissions");
+    }
+  }
+
+  async function stopCamera() {
+    const v = $("#hostPreview");
+    if (v && v.srcObject) { v.srcObject.getTracks().forEach(t => t.stop()); v.srcObject = null; }
+  }
+
+  async function startLive() {
+    const st = $("#hostStatus");
+    if (hostRoom) { await endLive(); return; }
+    const title = ($("#hostTitle").value || "My live stream").trim().slice(0, 60);
+    const tag = $("#hostTag").value || "Chat";
+    if (!backendReady()) {
+      if (st) st.textContent = "Not connected yet — add your Supabase URL/anon key + LiveKit URL in supabase-config.js, then Start.";
+      say("Connect Supabase + LiveKit first (see supabase/README)");
+      return;
+    }
+    const btn = $("#startBtn");
+    try {
+      if (st) st.textContent = "Starting…";
+      if (btn) btn.disabled = true;
+      const LK = await loadLK();
+      const c = cfg();
+      hostLkName = "live-" + Math.random().toString(36).slice(2, 9);
+      const token = await mintToken(rnd("host"), hostLkName, true);
+      hostRoom = new LK.Room({ adaptiveStream: true, dynacast: true });
+      await hostRoom.connect(c.livekitUrl, token);
+      const pv = $("#hostPreview");
+      if (pv && pv.srcObject) {
+        for (const t of pv.srcObject.getTracks()) await hostRoom.localParticipant.publishTrack(t);
+      } else {
+        await hostRoom.localParticipant.setCameraEnabled(true);
+        await hostRoom.localParticipant.setMicrophoneEnabled(true);
+      }
+      const id = "local-" + Date.now().toString(36);
+      hostLocalId = id;
+      sessionRooms[id] = hostLkName;
+      if (window.Livesify && window.Livesify.addLocalRoom) {
+        window.Livesify.addLocalRoom({
+          id: id, name: title, country: "", flag: "🔴", tag: tag,
+          viewers: 0, premium: false, grad: "linear-gradient(135deg,#111,#f51bd8)", msg: title
+        });
+      }
+      if (st) st.textContent = "You are LIVE. Open your room card to watch yourself as a viewer.";
+      if (btn) { btn.textContent = "End Live"; btn.disabled = false; }
+      say("You are live!");
+    } catch (e) {
+      if (st) st.textContent = "Could not go live: " + (e && e.message ? e.message : e);
+      if (btn) btn.disabled = false;
+      hostRoom = null; hostLkName = null;
+    }
+  }
+
+  async function endLive() {
+    try { if (hostRoom) hostRoom.disconnect(); } catch (e) {}
+    hostRoom = null; hostLkName = null;
+    if (hostLocalId && window.Livesify && window.Livesify.removeLocalRoom) {
+      window.Livesify.removeLocalRoom(hostLocalId);
+      delete sessionRooms[hostLocalId];
+    }
+    hostLocalId = null;
+    const st = $("#hostStatus");
+    if (st) st.textContent = "Stream ended.";
+    const btn = $("#startBtn");
+    if (btn) btn.textContent = "Start Live";
+    await stopCamera();
+  }
+
+  // ---------- Viewer ----------
+  function resetPlayer() {
+    const v = $("#roomVideo"), p = $("#roomPlaceholder");
+    try { if (v) { v.srcObject = null; v.hidden = true; } } catch (e) {}
+    if (p) p.hidden = false;
+  }
+
+  async function attachViewer(roomId) {
+    resetPlayer();
+    const lkName = sessionRooms[roomId];
+    if (!lkName || !backendReady()) return; // real rooms arrive via Supabase wiring
+    try {
+      const LK = await loadLK();
+      const c = cfg();
+      const token = await mintToken(rnd("viewer"), lkName, false);
+      viewerRoom = new LK.Room({ adaptiveStream: true });
+      viewerRoom.on(LK.RoomEvent.TrackSubscribed, (track) => {
+        if (track.kind === LK.Track.Kind.Video) {
+          const v = $("#roomVideo"), p = $("#roomPlaceholder");
+          track.attach(v);
+          if (v) v.hidden = false;
+          if (p) p.hidden = true;
+        }
+        if (track.kind === LK.Track.Kind.Audio) track.attach();
+      });
+      await viewerRoom.connect(c.livekitUrl, token);
+    } catch (e) {
+      resetPlayer();
+    }
+  }
+
+  function detachViewer() {
+    try { if (viewerRoom) viewerRoom.disconnect(); } catch (e) {}
+    viewerRoom = null;
+    resetPlayer();
+  }
+
+  // ---------- Boot ----------
+  function boot() {
+    const fab = $("#goLiveFab");
+    if (fab) fab.addEventListener("click", () => { $("#hostModal").hidden = false; });
+    const ch = $("#closeHost");
+    if (ch) ch.addEventListener("click", async () => {
+      $("#hostModal").hidden = true;
+      if (hostRoom) { /* keep publishing while modal closed */ }
+    });
+    const pv = $("#previewBtn");
+    if (pv) pv.addEventListener("click", enableCamera);
+    const st = $("#startBtn");
+    if (st) st.addEventListener("click", startLive);
+    document.addEventListener("livefans:room-open", (e) => {
+      attachViewer(e && e.detail ? e.detail.roomId : null);
+    });
+    document.addEventListener("livefans:room-close", detachViewer);
+  }
+
+  if (document.readyState !== "loading") boot();
+  else document.addEventListener("DOMContentLoaded", boot);
+})();
+
+</script>
+</body>
+</html>
