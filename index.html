@@ -644,7 +644,13 @@ a{color:var(--main)}
   }
 
   // Local-session rooms (host preview / testing). Replaced by Supabase `rooms` rows later.
-  function addLocalRoom(h) { HOSTS.push(h); renderHot(); renderExplore(); return h; }
+  // Upsert semantics: same id replaces (so realtime echoes don't duplicate cards).
+  function addLocalRoom(h) {
+    const i = HOSTS.findIndex(x => x.id === h.id);
+    if (i >= 0) HOSTS[i] = Object.assign({}, HOSTS[i], h);
+    else HOSTS.push(h);
+    renderHot(); renderExplore(); return h;
+  }
   function removeLocalRoom(id) {
     const i = HOSTS.findIndex(h => h.id === id);
     if (i >= 0) HOSTS.splice(i, 1);
@@ -1668,6 +1674,93 @@ a{color:var(--main)}
   let hostLocalId = null;   // local card id in HOSTS
   let viewerRoom = null;    // LiveKit Room (subscribe-only connection)
   const sessionRooms = {};  // localRoomId -> livekit room name
+  const lkByRoom = {};      // card id -> livekit room name (REMOTE rooms from Supabase)
+
+  // ---------- Room discovery (Supabase `rooms` table) ----------
+  let sbClient = null;
+  async function loadSB() {
+    if (sbClient) return sbClient;
+    const m = await import("https://esm.sh/@supabase/supabase-js@2");
+    const c = cfg();
+    sbClient = m.createClient(c.url, c.anonKey);
+    return sbClient;
+  }
+  function rowToCard(r) {
+    return {
+      id: r.id, name: r.host_name || "Live", country: r.country || "", flag: "🔴",
+      tag: r.tag || "Chat", viewers: 0, premium: !!r.is_premium, cost: r.unlock_cost || 0,
+      grad: r.cover_grad || "linear-gradient(135deg,#111,#f51bd8)",
+      msg: (r.message || r.host_name || "Live now").slice(0, 80)
+    };
+  }
+  function upsertRemote(row) {
+    if (!row || !row.id || !row.is_live) return;
+    if (row.lk_name) lkByRoom[row.id] = row.lk_name;
+    if (window.Livesify && window.Livesify.addLocalRoom) window.Livesify.addLocalRoom(rowToCard(row));
+  }
+  function dropRemote(id) {
+    delete lkByRoom[id];
+    if (id !== hostLocalId && window.Livesify && window.Livesify.removeLocalRoom) {
+      window.Livesify.removeLocalRoom(id);
+    }
+  }
+  // Rows older than this are treated as crashed streams (no heartbeat).
+  const STALE_MS = 150000;
+  async function fetchRooms() {
+    try {
+      const sb = await loadSB();
+      const cutoff = new Date(Date.now() - STALE_MS).toISOString();
+      const res = await sb.from("rooms").select("*").eq("is_live", true)
+        .gt("updated_at", cutoff).order("updated_at", { ascending: false }).limit(50);
+      if (res.error || !res.data) return;
+      const seen = {};
+      res.data.forEach(r => { seen[r.id] = true; upsertRemote(r); });
+      Object.keys(lkByRoom).forEach(id => { if (!seen[id] && id !== hostLocalId) dropRemote(id); });
+    } catch (e) { /* discovery is best-effort */ }
+  }
+  async function watchRooms() {
+    try {
+      const sb = await loadSB();
+      sb.channel("live-rooms")
+        .on("postgres_changes", { event: "*", schema: "public", table: "rooms" }, (p) => {
+          if (p.eventType === "DELETE") {
+            const id = p.old && p.old.id;
+            if (id) dropRemote(id);
+            return;
+          }
+          const r = p.new;
+          if (!r) return;
+          if (r.is_live) upsertRemote(r); else dropRemote(r.id);
+        })
+        .subscribe();
+    } catch (e) { /* polling still covers updates */ }
+  }
+  // ---------- Host row publish / heartbeat / unpublish ----------
+  let heartbeat = null;
+  async function publishRow(cardId) {
+    try {
+      const sb = await loadSB();
+      const title = ($("#hostTitle").value || "My live stream").trim().slice(0, 60);
+      const tag = $("#hostTag").value || "Chat";
+      await sb.from("rooms").upsert({
+        id: cardId, lk_name: hostLkName, host_name: title, country: "",
+        tag: tag, cover_grad: "linear-gradient(135deg,#111,#f51bd8)", message: title,
+        is_premium: false, unlock_cost: 0, is_live: true,
+        updated_at: new Date().toISOString()
+      }, { onConflict: "id" });
+      try { if (heartbeat) clearInterval(heartbeat); } catch (e) {}
+      heartbeat = setInterval(async () => {
+        try { await (await loadSB()).from("rooms")
+          .update({ updated_at: new Date().toISOString() }).eq("id", cardId); } catch (e) {}
+      }, 30000);
+    } catch (e) { /* stream still works; discovery just skips this room */ }
+  }
+  async function unpublishRow(cardId) {
+    try { if (heartbeat) clearInterval(heartbeat); } catch (e) {}
+    heartbeat = null;
+    if (!cardId) return;
+    try { await (await loadSB()).from("rooms").delete().eq("id", cardId); } catch (e) {}
+  }
 
   async function mintToken(identity, roomName, canPublish) {
     const c = cfg();
@@ -1742,6 +1835,7 @@ a{color:var(--main)}
           viewers: 0, premium: false, grad: "linear-gradient(135deg,#111,#f51bd8)", msg: title
         });
       }
+      await publishRow(id); // let other viewers discover this room
       if (st) st.textContent = "You are LIVE. Open your room card to watch yourself as a viewer.";
       if (btn) { btn.textContent = "End Live"; btn.disabled = false; }
       say("You are live!");
@@ -1755,6 +1849,7 @@ a{color:var(--main)}
   async function endLive() {
     try { if (hostRoom) hostRoom.disconnect(); } catch (e) {}
     hostRoom = null; hostLkName = null;
+    await unpublishRow(hostLocalId); // remove from viewer discovery
     if (hostLocalId && window.Livesify && window.Livesify.removeLocalRoom) {
       window.Livesify.removeLocalRoom(hostLocalId);
       delete sessionRooms[hostLocalId];
@@ -1776,8 +1871,8 @@ a{color:var(--main)}
 
   async function attachViewer(roomId) {
     resetPlayer();
-    const lkName = sessionRooms[roomId];
-    if (!lkName || !backendReady()) return; // real rooms arrive via Supabase wiring
+    const lkName = sessionRooms[roomId] || lkByRoom[roomId];
+    if (!lkName || !backendReady()) return; // unknown room id
     try {
       const LK = await loadLK();
       const c = cfg();
@@ -1821,6 +1916,11 @@ a{color:var(--main)}
       attachViewer(e && e.detail ? e.detail.roomId : null);
     });
     document.addEventListener("livefans:room-close", detachViewer);
+    if (backendReady()) {
+      fetchRooms();          // initial list
+      watchRooms();          // live updates (realtime)
+      setInterval(fetchRooms, 20000); // polling fallback + stale cleanup
+    }
   }
 
   if (document.readyState !== "loading") boot();
