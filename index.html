@@ -176,6 +176,9 @@ main{flex:1;padding:.8rem .8rem 10rem}
 /* wallet modal (iOS bottom sheet) */
 .modal{position:fixed;inset:0;z-index:70;display:flex;align-items:flex-end;justify-content:center;background:#000000aa}
 .modal[hidden]{display:none}
+/* Receipt lightbox must sit ABOVE Revenue Center / Earnings (same z-index would
+   leave it painted underneath since it comes earlier in the DOM). */
+#imgLight{z-index:90}
 .mbox{width:100%;max-width:480px;background:#15151f;border-radius:18px 18px 0 0;
   border:1px solid var(--line);max-height:88vh;overflow:auto;padding:.6rem 1rem 1rem}
 .mbox::before{content:"";display:block;width:38px;height:5px;border-radius:3px;background:rgba(255,255,255,.18);margin:0 auto .7rem}
