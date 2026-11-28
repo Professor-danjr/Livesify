@@ -532,6 +532,8 @@ a{color:var(--main)}
     }
     currentRoom = h;
     const mine = !!h.owner; // this device is hosting this room
+    if (mine && window.Livesify && window.Livesify.adoptRoom && window.Livesify.adoptRoom(id))
+      toast("Back in your room — End Live inside to stop the stream");
     $("#roomCover").style.background = h.grad;
     $("#roomAvatar").textContent = h.name[0];
     $("#roomName").textContent = h.flag + " " + h.name + (mine ? " (HOST)" : "");
@@ -802,6 +804,8 @@ a{color:var(--main)}
       if (t === "wallet") openWallet(); else go(t);
     }));
     const cb = $("#closeRoom"); if (cb) cb.addEventListener("click", () => {
+      if (window.Livesify && window.Livesify.isPublishing && window.Livesify.isPublishing())
+        toast("Still LIVE in background — tap your room to return, End Live to stop");
       $("#roomOverlay").hidden = true;
       document.dispatchEvent(new CustomEvent("livefans:room-close"));
     });
@@ -1830,17 +1834,24 @@ a{color:var(--main)}
       id: r.id, name: r.host_name || "Live", country: r.country || "", flag: "🔴",
       tag: r.tag || "Chat", viewers: 0, premium: !!r.is_premium, cost: r.unlock_cost || 0,
       grad: r.cover_grad || "linear-gradient(135deg,#111,#f51bd8)",
-      msg: (r.message || r.host_name || "Live now").slice(0, 80)
+      msg: (r.message || r.host_name || "Live now").slice(0, 80),
+      uid: r.user_id || null // host's auth id (null until room-owner.sql runs)
     };
   }
   function upsertRemote(row) {
     if (!row || !row.id || !row.is_live) return;
     if (row.lk_name) lkByRoom[row.id] = row.lk_name;
-    if (window.Livesify && window.Livesify.addLocalRoom) window.Livesify.addLocalRoom(rowToCard(row));
+    const card = rowToCard(row);
+    // My own room (crashed tab, reload, back-without-End): reopen as HOST,
+    // never as a stuck viewer view.
+    if (currentUser && row.user_id && row.user_id === currentUser.id) card.owner = true;
+    if (window.Livesify && window.Livesify.addLocalRoom) window.Livesify.addLocalRoom(card);
   }
   function dropRemote(id) {
     delete lkByRoom[id];
-    if (id !== hostLocalId && window.Livesify && window.Livesify.removeLocalRoom) {
+    if (id === hostLocalId && hostRoom) return; // still publishing from here
+    if (id === hostLocalId) hostLocalId = null; // adopted/crashed row is gone
+    if (window.Livesify && window.Livesify.removeLocalRoom) {
       window.Livesify.removeLocalRoom(id);
       // Tell the overlay: if someone is watching this room, show "Live ended".
       document.dispatchEvent(new CustomEvent("livefans:room-ended", { detail: { roomId: id } }));
@@ -1858,8 +1869,28 @@ a{color:var(--main)}
       const seen = {};
       res.data.forEach(r => { seen[r.id] = true; upsertRemote(r); });
       Object.keys(lkByRoom).forEach(id => { if (!seen[id] && id !== hostLocalId) dropRemote(id); });
+      cleanupOwnStale(); // remove MY crashed-session rows (stale heartbeat only)
     } catch (e) { /* discovery is best-effort */ }
   }
+  // Delete MY room rows whose heartbeat died (reload/killed tab/back-without-End
+  // from another session). Never touches fresh rows — an active publish keeps
+  // its heartbeat under 30s old, including publishes from another tab.
+  async function cleanupOwnStale() {
+    try {
+      if (!currentUser) return;
+      const sb = await loadSB();
+      const cutoff = new Date(Date.now() - STALE_MS).toISOString();
+      await sb.from("rooms").delete().eq("user_id", currentUser.id).lt("updated_at", cutoff);
+    } catch (e) { /* best-effort; runs again on next poll */ }
+  }
+  // Adopt my own room row (after reload/crash) so End Live can clean it up.
+  // Returns true when this session is NOT publishing it (reclaimed, not live).
+  function adoptRoom(id) {
+    if (hostRoom || !id) return false;
+    if (!hostLocalId) hostLocalId = id;
+    return true;
+  }
+  function isPublishing() { return !!hostRoom; }
   async function watchRooms() {
     try {
       const sb = await loadSB();
@@ -1884,18 +1915,31 @@ a{color:var(--main)}
       const sb = await loadSB();
       const title = ($("#hostTitle").value || "My live stream").trim().slice(0, 60);
       const tag = $("#hostTag").value || "Chat";
-      await sb.from("rooms").upsert({
+      const row = {
         id: cardId, lk_name: hostLkName, host_name: title, country: "",
         tag: tag, cover_grad: "linear-gradient(135deg,#111,#f51bd8)", message: title,
         is_premium: false, unlock_cost: 0, is_live: true,
         updated_at: new Date().toISOString()
-      }, { onConflict: "id" });
-      try { if (heartbeat) clearInterval(heartbeat); } catch (e) {}
-      heartbeat = setInterval(async () => {
-        try { await (await loadSB()).from("rooms")
-          .update({ updated_at: new Date().toISOString() }).eq("id", cardId); } catch (e) {}
-      }, 30000);
+      };
+      // Owner tag: lets THIS account reclaim its room after a reload/back
+      // (reopens as HOST with End Live instead of a stuck viewer view).
+      // Skipped when room-owner.sql hasn't been run yet (no user_id column).
+      if (currentUser) row.user_id = currentUser.id;
+      let res = await sb.from("rooms").upsert(row, { onConflict: "id" });
+      if (res.error && currentUser && /user_id|column/i.test(res.error.message || "")) {
+        delete row.user_id;
+        res = await sb.from("rooms").upsert(row, { onConflict: "id" });
+      }
+      if (res.error) throw res.error;
+      startHeartbeat(cardId);
     } catch (e) { /* stream still works; discovery just skips this room */ }
+  }
+  function startHeartbeat(cardId) {
+    try { if (heartbeat) clearInterval(heartbeat); } catch (e) {}
+    heartbeat = setInterval(async () => {
+      try { await (await loadSB()).from("rooms")
+        .update({ updated_at: new Date().toISOString() }).eq("id", cardId); } catch (e) {}
+    }, 30000);
   }
   async function unpublishRow(cardId) {
     try { if (heartbeat) clearInterval(heartbeat); } catch (e) {}
@@ -2192,6 +2236,7 @@ a{color:var(--main)}
       if (currentUser) { await ensureProfile(sb, currentUser); await watchProfile(sb, currentUser.id); }
       else await unwatchProfile();
       refreshAuthUI();
+      if (currentUser) cleanupOwnStale();
       // Landed here from an email-confirm link (Supabase redirects back with ?code=).
       if (currentUser && /[?&]code=/.test(location.search)) {
         say("Email confirmed — you're logged in");
@@ -2204,6 +2249,7 @@ a{color:var(--main)}
             const sb2 = await loadSB();
             await ensureProfile(sb2, currentUser);
             await watchProfile(sb2, currentUser.id);
+            cleanupOwnStale();
           } catch (e) {}
         } else {
           currentRole = "viewer";
@@ -2549,6 +2595,8 @@ a{color:var(--main)}
       window.Livesify.isDeveloper = isDeveloper;
       window.Livesify.requireDeveloper = requireDeveloper;
       window.Livesify.devLabel = devLabel;
+      window.Livesify.adoptRoom = adoptRoom;
+      window.Livesify.isPublishing = isPublishing;
     }
     const bb = $("#bioBtn");
     if (bb) bb.addEventListener("click", async () => {
