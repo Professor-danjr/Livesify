@@ -261,6 +261,7 @@ a{color:var(--main)}
         <div class="avatar" id="roomAvatar">M</div>
         <div><div id="roomName" style="font-weight:800">Host</div><div class="muted" id="roomMeta">viewers</div></div>
         <button class="followbtn" id="followBtn" type="button">+ Follow</button>
+        <button class="paybtn" id="endLiveBtn" type="button" hidden>End Live</button>
       </div>
       <div class="chatlog" id="chatLog"></div>
       <div class="giftrow" id="giftRow"></div>
@@ -508,6 +509,8 @@ a{color:var(--main)}
       fb.textContent = follows.includes(h.id) ? "✓ Following" : "+ Follow";
       fb.classList.toggle("off", follows.includes(h.id));
     }
+    const eb = $("#endLiveBtn");
+    if (eb) eb.hidden = !mine; // host ends the stream from inside the room view
     const log = $("#chatLog"); log.innerHTML = "";
     addChat("System", mine ? "You are hosting " + h.name + " — viewer chats and gifts appear here." : "You are watching " + h.name + ".");
     // Fresh room: clear any ended-state from a previous room.
@@ -743,6 +746,10 @@ a{color:var(--main)}
     const cb = $("#closeRoom"); if (cb) cb.addEventListener("click", () => {
       $("#roomOverlay").hidden = true;
       document.dispatchEvent(new CustomEvent("livefans:room-close"));
+    });
+    const heb = $("#endLiveBtn");
+    if (heb) heb.addEventListener("click", () => {
+      document.dispatchEvent(new CustomEvent("livefans:host-end"));
     });
     const fb = $("#followBtn"); if (fb) fb.addEventListener("click", () => {
       if (!currentRoom) return;
@@ -1952,6 +1959,7 @@ a{color:var(--main)}
       await publishRow(id); // let other viewers discover this room
       // Drop the host straight into the viewer-style room view (as HOST).
       if (window.Livesify && window.Livesify.openRoom) window.Livesify.openRoom(id);
+      $("#hostModal").hidden = true; // panel out of the way — room view takes over
       if (st) st.textContent = "You are LIVE. Open your room card to watch yourself as a viewer.";
       if (btn) { btn.textContent = "End Live"; btn.disabled = false; }
       say("You are live!");
@@ -1977,6 +1985,7 @@ a{color:var(--main)}
     const btn = $("#startBtn");
     if (btn) btn.textContent = "Start Live";
     await stopCamera();
+    $("#hostModal").hidden = false; // back to the panel
   }
 
   // ---------- Viewer ----------
@@ -2053,6 +2062,7 @@ a{color:var(--main)}
       attachViewer(e && e.detail ? e.detail.roomId : null);
     });
     document.addEventListener("livefans:room-close", detachViewer);
+    document.addEventListener("livefans:host-end", () => { endLive(); });
     if (backendReady()) {
       fetchRooms();          // initial list
       watchRooms();          // live updates (realtime)
