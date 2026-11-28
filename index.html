@@ -304,6 +304,7 @@ a{color:var(--main)}
       </select>
       <div class="btnrow">
         <button class="ghostbtn" id="previewBtn" type="button">Enable Camera</button>
+        <button class="ghostbtn" id="switchCamBtn" type="button">🔄 Rear camera</button>
         <button class="paybtn" id="startBtn" type="button">Start Live</button>
       </div>
     </div>
@@ -1736,6 +1737,7 @@ a{color:var(--main)}
   let hostLkName = null;    // LiveKit room name we're publishing to
   let hostLocalId = null;   // local card id in HOSTS
   let viewerRoom = null;    // LiveKit Room (subscribe-only connection)
+  let viewingId = null;     // card id this viewerRoom belongs to
   const sessionRooms = {};  // localRoomId -> livekit room name
   const lkByRoom = {};      // card id -> livekit room name (REMOTE rooms from Supabase)
 
@@ -1770,7 +1772,7 @@ a{color:var(--main)}
     }
   }
   // Rows older than this are treated as crashed streams (no heartbeat).
-  const STALE_MS = 150000;
+  const STALE_MS = 90000;
   async function fetchRooms() {
     try {
       const sb = await loadSB();
@@ -1848,7 +1850,7 @@ a{color:var(--main)}
   async function enableCamera() {
     const st = $("#hostStatus");
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: camFacing } }, audio: true });
       const v = $("#hostPreview");
       v.srcObject = stream;
       try { await v.play(); } catch (e) {}
@@ -1862,6 +1864,47 @@ a{color:var(--main)}
   async function stopCamera() {
     const v = $("#hostPreview");
     if (v && v.srcObject) { v.srcObject.getTracks().forEach(t => t.stop()); v.srcObject = null; }
+  }
+
+  // Front/rear switch. Works before going live (preview) and mid-stream
+  // (the published video track is replaced; viewers see the new camera).
+  let camFacing = "user"; // "user" = front, "environment" = rear
+  async function switchCamera() {
+    camFacing = camFacing === "user" ? "environment" : "user";
+    const st = $("#hostStatus");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: camFacing } }, audio: false });
+      const newV = stream.getVideoTracks()[0];
+      if (!newV) throw new Error("none");
+      const pv = $("#hostPreview");
+      if (pv && pv.srcObject) {
+        const oldStream = pv.srcObject;
+        const aud = oldStream.getAudioTracks();
+        oldStream.getVideoTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+        pv.srcObject = new MediaStream([newV].concat(aud));
+        try { await pv.play(); } catch (e) {}
+      } else if (pv) {
+        pv.srcObject = stream;
+        try { await pv.play(); } catch (e) {}
+      } else {
+        stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+      }
+      if (hostRoom) {
+        const pubs = Array.from(hostRoom.localParticipant.videoTrackPublications.values());
+        for (const pub of pubs) {
+          try { if (pub.track) await hostRoom.localParticipant.unpublishTrack(pub.track); } catch (e) {}
+          try { if (pub.track) pub.track.stop(); } catch (e) {}
+        }
+        await hostRoom.localParticipant.publishTrack(newV);
+      }
+      const label = camFacing === "user" ? "front" : "rear";
+      if (st) st.textContent = "Camera: " + label + ". Press Start Live when ready.";
+      const sw = $("#switchCamBtn");
+      if (sw) sw.textContent = camFacing === "user" ? "🔄 Rear camera" : "🔄 Front camera";
+    } catch (e) {
+      camFacing = camFacing === "user" ? "environment" : "user"; // revert on failure
+      if (st) st.textContent = "Can't switch camera on this device.";
+    }
   }
 
   async function startLive() {
@@ -1940,6 +1983,7 @@ a{color:var(--main)}
 
   async function attachViewer(roomId) {
     resetPlayer();
+    viewingId = roomId;
     const lkName = sessionRooms[roomId] || lkByRoom[roomId];
     if (!lkName || !backendReady()) return; // unknown room id
     try {
@@ -1956,6 +2000,21 @@ a{color:var(--main)}
         }
         if (track.kind === LK.Track.Kind.Audio) track.attach();
       });
+      viewerRoom.on(LK.RoomEvent.ParticipantDisconnected, () => {
+        // Publisher truly gone (closed tab, killed app, lost signal):
+        // freeze this view in the ended state right away.
+        try {
+          let videoLeft = false;
+          viewerRoom.remoteParticipants.forEach(p => {
+            p.videoTrackPublications.forEach(pub => { if (pub.track) videoLeft = true; });
+          });
+          if (!videoLeft && viewingId) {
+            const id = viewingId;
+            detachViewer();
+            document.dispatchEvent(new CustomEvent("livefans:room-ended", { detail: { roomId: id } }));
+          }
+        } catch (e) {}
+      });
       await viewerRoom.connect(c.livekitUrl, token);
     } catch (e) {
       resetPlayer();
@@ -1965,6 +2024,7 @@ a{color:var(--main)}
   function detachViewer() {
     try { if (viewerRoom) viewerRoom.disconnect(); } catch (e) {}
     viewerRoom = null;
+    viewingId = null;
     resetPlayer();
   }
 
@@ -1979,6 +2039,8 @@ a{color:var(--main)}
     });
     const pv = $("#previewBtn");
     if (pv) pv.addEventListener("click", enableCamera);
+    const swb = $("#switchCamBtn");
+    if (swb) swb.addEventListener("click", switchCamera);
     const st = $("#startBtn");
     if (st) st.addEventListener("click", startLive);
     document.addEventListener("livefans:room-open", (e) => {
@@ -1988,8 +2050,22 @@ a{color:var(--main)}
     if (backendReady()) {
       fetchRooms();          // initial list
       watchRooms();          // live updates (realtime)
-      setInterval(fetchRooms, 20000); // polling fallback + stale cleanup
+      setInterval(fetchRooms, 15000); // polling fallback + stale cleanup
     }
+    // Auto Picture-in-Picture when the host leaves the page mid-stream
+    // (home button, back, switched app): the stream keeps publishing and the
+    // room stays listed; if the OS kills publishing, viewers get "Live ended".
+    async function enterPiP() {
+      try {
+        const pv = $("#hostPreview");
+        if (!pv || !pv.srcObject || document.pictureInPictureElement) return;
+        await pv.requestPictureInPicture();
+      } catch (e) { /* needs gesture/permission on some browsers; best-effort */ }
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && hostRoom) enterPiP();
+    });
+    window.addEventListener("pagehide", () => { if (hostRoom) enterPiP(); });
   }
 
   if (document.readyState !== "loading") boot();
