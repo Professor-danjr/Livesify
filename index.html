@@ -146,9 +146,10 @@ main{flex:1;padding:.8rem .8rem 10rem}
   border-radius:999px;padding:.45rem .9rem;cursor:pointer;flex-shrink:0}
 .followbtn.off{background:rgba(0,0,0,.55);border:1px solid var(--line);color:var(--text)}
 .room-stage .chatlog{position:absolute;left:.7rem;right:5.4rem;bottom:5.4rem;z-index:7;flex:none;overflow:hidden;
-  max-height:30%;background:none;border:none;padding:0;gap:.35rem;pointer-events:none;justify-content:flex-end;min-height:0}
-.chatmsg{font-size:.82rem;background:rgba(0,0,0,.45);border:none;margin:0;
-  padding:.4rem .6rem;border-radius:10px;backdrop-filter:blur(4px)}
+  display:flex;flex-direction:column;max-height:30%;background:none;border:none;padding:0;pointer-events:none;justify-content:flex-end;min-height:0}
+.room-stage .chatmsg + .chatmsg{margin-top:.4rem}
+.chatmsg{font-size:.82rem;background:rgba(0,0,0,.38);border:none;margin:0;
+  padding:.4rem .6rem;border-radius:10px;backdrop-filter:blur(2px)}
 .chatmsg b{color:var(--main)}
 .room-actions{position:absolute;left:.7rem;right:.7rem;bottom:calc(.9rem + env(safe-area-inset-bottom));z-index:8;display:flex;gap:.5rem}
 .room-actions input{flex:1;min-width:0;background:rgba(0,0,0,.55);border:1px solid var(--line);color:#fff;
