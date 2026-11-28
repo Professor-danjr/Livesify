@@ -306,6 +306,19 @@ a{color:var(--main)}
     </div>
   </div>
 
+  <!-- Account notice (top-up approved / declined / revoked) -->
+  <div class="modal" id="notifySheet" hidden>
+    <div class="mbox" style="text-align:center">
+      <div style="font-size:2.4rem" id="notifyEmoji">📢</div>
+      <h2 id="notifyTitle">Notice</h2>
+      <div class="muted" id="notifyBody"></div>
+      <div class="btnrow" style="justify-content:center;margin-top:1rem">
+        <button class="paybtn" id="notifyContact" type="button" hidden>Contact developer</button>
+        <button class="ghostbtn" id="notifyClose" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Wallet / top-up modal -->
   <div class="modal" id="walletModal" hidden>
     <div class="mbox">
@@ -829,6 +842,20 @@ a{color:var(--main)}
   });
 
   // ---------- Tabs ----------
+  // Account notice bottom-sheet (top-up approved / declined / revoked).
+  // Shown live by live.js when the developer decides on your request.
+  const DEV_CONTACT = "https://m.me/anonsoftwares.danilojr";
+  let _notifId = null;
+  function showNotice(o) {
+    o = o || {};
+    const m = $("#notifySheet"); if (!m) return;
+    $("#notifyEmoji").textContent = o.emoji || "📢";
+    $("#notifyTitle").textContent = o.title || "Notice";
+    $("#notifyBody").textContent = o.body || "";
+    const c = $("#notifyContact"); if (c) c.hidden = !o.contact;
+    _notifId = o.notifId || null;
+    m.hidden = false;
+  }
   function go(tab) {
     $all(".tabpage").forEach(p => p.classList.remove("on"));
     const pg = $("#page-" + tab); if (pg) pg.classList.add("on");
@@ -858,6 +885,15 @@ a{color:var(--main)}
     const heb = $("#endLiveBtn");
     if (heb) heb.addEventListener("click", () => {
       document.dispatchEvent(new CustomEvent("livefans:host-end"));
+    });
+    const nc = $("#notifyClose"); if (nc) nc.addEventListener("click", () => {
+      $("#notifySheet").hidden = true;
+      if (window.Livesify && window.Livesify.markNotifRead && _notifId)
+        window.Livesify.markNotifRead(_notifId);
+      _notifId = null;
+    });
+    const nct = $("#notifyContact"); if (nct) nct.addEventListener("click", () => {
+      try { window.open(DEV_CONTACT, "_blank", "noopener"); } catch (e) {}
     });
     const fb = $("#followBtn"); if (fb) fb.addEventListener("click", () => {
       if (!currentRoom) return;
@@ -915,7 +951,8 @@ a{color:var(--main)}
 
   window.Livesify = { go: go, openWallet: openWallet, credit: credit, METHODS: METHODS,
     addLocalRoom: addLocalRoom, removeLocalRoom: removeLocalRoom,
-    openRoom: openRoom, closeRoomIf: closeRoomIf, addChat: addChat };
+    openRoom: openRoom, closeRoomIf: closeRoomIf, addChat: addChat,
+    showNotice: showNotice };
   if (document.readyState !== "loading") boot();
   else document.addEventListener("DOMContentLoaded", boot);
 })();
@@ -1223,6 +1260,14 @@ a{color:var(--main)}
       orders.unshift(o); putOrders(orders);
       histPush(o.method + " order " + o.tokens + " (" + o.ref + ")" + (o.receipt ? " 🧾" : "") + " — awaiting verification", "pending");
       refreshWalletDom(walletGet().tokens);
+      // Shared queue: the developer approves this from Revenue Center.
+      try {
+        if (window.Livesify && window.Livesify.submitTopupOrder)
+          window.Livesify.submitTopupOrder({
+            pkgId: o.pkgId, tokens: o.tokens, price: o.price,
+            method: o.method, ref: o.ref, receipt: o.receipt
+          });
+      } catch (e) {}
       return o;
     },
 
@@ -1277,6 +1322,83 @@ a{color:var(--main)}
         return { ok: true };
       }
       return { ok: false, error: "order_not_found" };
+    },
+
+    // ---- Shared approval queue (Supabase; developer only) ----
+    serverOrders: function () { return serverOrders.slice(); },
+    serverName: function (uid) { return serverNames[uid] || String(uid || "").slice(0, 8); },
+    useServerOrders: function () {
+      try {
+        return !!(window.Livesify && window.Livesify.backendOn && window.Livesify.backendOn() &&
+          window.Livesify.isDeveloper && window.Livesify.isDeveloper());
+      } catch (e) { return false; }
+    },
+    refreshServerOrders: function () { return refreshServerOrders(); },
+    // Approve → coins credited to the USER's account (ledger + token cache).
+    decideServerOrder: async function (id, approve, reason) {
+      try {
+        var L = window.Livesify, sb = await L.getSB(), me = L.myId();
+        var o = null, i;
+        for (i = 0; i < serverOrders.length; i++) if (serverOrders[i].id === id) o = serverOrders[i];
+        if (!o) return { ok: false, error: "order_not_found" };
+        if (o.status !== "pending") return { ok: false, error: "order_not_pending" };
+        if (approve) {
+          var li = await sb.from("wallet_ledger").insert({
+            user_id: o.user_id, delta: o.tokens, reason: "top-up approved", ref: o.reference || ""
+          });
+          if (li.error) throw li.error;
+          var pr = await sb.from("profiles").select("tokens").eq("id", o.user_id).maybeSingle();
+          if (pr.error) throw pr.error;
+          var cur = (pr.data && pr.data.tokens) || 0;
+          var pu = await sb.from("profiles").update({ tokens: cur + o.tokens }).eq("id", o.user_id);
+          if (pu.error) throw pu.error;
+          var ou = await sb.from("topup_orders").update({
+            status: "approved", decided_by: me, decided_at: new Date().toISOString()
+          }).eq("id", id);
+          if (ou.error) throw ou.error;
+          await sb.from("notifications").insert({
+            user_id: o.user_id, kind: "approved", title: "Top-up approved",
+            body: "+" + o.tokens + " coins are now in your account. Enjoy! 🪙"
+          });
+          return { ok: true };
+        }
+        var du = await sb.from("topup_orders").update({
+          status: "declined", decline_reason: reason || "",
+          decided_by: me, decided_at: new Date().toISOString()
+        }).eq("id", id);
+        if (du.error) throw du.error;
+        await sb.from("notifications").insert({
+          user_id: o.user_id, kind: "declined", title: "Top-up request declined",
+          body: (reason ? reason + " " : "") + "No coins were added. Tap Contact developer if you already paid."
+        });
+        return { ok: true };
+      } catch (e) { return { ok: false, error: (e && e.message) || String(e) }; }
+    },
+    deleteServerOrder: async function (id) {
+      try {
+        var sb = await window.Livesify.getSB(), o = null, i;
+        for (i = 0; i < serverOrders.length; i++) if (serverOrders[i].id === id) o = serverOrders[i];
+        if (!o) return { ok: false, error: "order_not_found" };
+        if (o.status === "approved") return { ok: false, error: "approved_kept_for_audit" };
+        var dr = await sb.from("topup_orders").delete().eq("id", id);
+        if (dr.error) throw dr.error;
+        return { ok: true };
+      } catch (e) { return { ok: false, error: (e && e.message) || String(e) }; }
+    },
+    // Revoke (ban) a user for fake receipts. Developer only; enforced by RLS.
+    revokeUser: async function (userId, reason) {
+      try {
+        var L = window.Livesify, sb = await L.getSB();
+        var bi = await sb.from("banned_users").insert({
+          user_id: userId, reason: reason || "Fake receipt", banned_by: L.myId()
+        });
+        if (bi.error) throw bi.error;
+        await sb.from("notifications").insert({
+          user_id: userId, kind: "ban", title: "Account revoked",
+          body: (reason || "Fake receipt") + " — contact the developer if you think this is a mistake."
+        });
+        return { ok: true };
+      } catch (e) { return { ok: false, error: (e && e.message) || String(e) }; }
     },
     viewReceipt: function (orderId) {
       var orders = getOrders(), i;
@@ -1622,6 +1744,23 @@ a{color:var(--main)}
   }
 
   var earnRoomId = "room-demo";
+  // Shared server queue cache (developer Revenue Center).
+  var serverOrders = [], serverNames = {};
+  async function refreshServerOrders() {
+    serverOrders = []; serverNames = {};
+    try {
+      var sb = await window.Livesify.getSB();
+      var res = await sb.from("topup_orders").select("*").order("created_at", { ascending: false }).limit(60);
+      if (!res.error) serverOrders = res.data || [];
+      var ids = [];
+      serverOrders.forEach(function (o) { if (o.user_id && ids.indexOf(o.user_id) < 0) ids.push(o.user_id); });
+      if (ids.length) {
+        var pr = await sb.from("profiles").select("id,username").in("id", ids);
+        (pr.data || []).forEach(function (p) { serverNames[p.id] = p.username; });
+      }
+    } catch (e) {}
+    renderAdmin();
+  }
   function openEarnings(roomId) {
     ensureModals();
     if (roomId) earnRoomId = roomId;
@@ -1674,6 +1813,11 @@ a{color:var(--main)}
     ensureModals();
     renderAdmin();
     $("#adminModal").hidden = false;
+    // Shared queue: pull the latest requests the moment the dashboard opens.
+    if (api.useServerOrders()) {
+      $("#admOrders").innerHTML = '<div class="muted">Loading shared queue…</div>';
+      refreshServerOrders();
+    }
   }
   function renderAdmin() {
     var cfg = api.config();
@@ -1690,6 +1834,26 @@ a{color:var(--main)}
       stat(fmtPeso(d.host), "Host 50%") + stat(fmtPeso(d.dev), "Developer 50%") +
       stat(fmtPeso(d.reserved), "Reserved") + stat(fmtPeso(d.paid), "Paid out");
     var oh = "";
+    if (api.useServerOrders()) {
+      // Shared queue: real user requests (approve = coins credited).
+      oh = '<div class="btnrow"><span class="muted">Shared queue</span><button class="ghostbtn" id="srvRefresh" type="button">↻ Refresh</button></div>';
+      if (!serverOrders.length) oh += '<div class="muted">No requests yet — user taps I HAVE PAID appear here live.</div>';
+      serverOrders.slice(0, 30).forEach(function (o) {
+        var who2 = esc(api.serverName(o.user_id));
+        var rcpt = o.proof_url
+          ? '<button class="ghostbtn" data-sview="' + o.id + '" type="button">🧾 Receipt</button>'
+          : "<span class='muted'>no receipt</span>";
+        var when = o.created_at ? new Date(o.created_at).toLocaleString() : "";
+        if (o.status === "pending") {
+          oh += '<div class="hrow"><span><b>' + who2 + "</b> · " + o.tokens + " coins · " + esc(o.method || "") + " " + esc(o.amount_text || "") + "<br><span class='muted'>" + esc(o.reference || "") + " · " + when + "</span></span>" +
+            '<span>' + rcpt + ' <button class="paybtn" data-sapprove="' + o.id + '" type="button">Approve</button> <button class="ghostbtn" data-sreject="' + o.id + '" type="button">Decline</button> <button class="ghostbtn" data-sdel="' + o.id + '" type="button">✕</button> <button class="ghostbtn" data-srevoke="' + o.user_id + '" type="button">🚫</button></span></div>';
+        } else {
+          oh += '<div class="hrow"><span><b>' + who2 + "</b> · " + o.tokens + " coins · " + esc(o.status) + (o.decline_reason ? " · " + esc(o.decline_reason) : "") + "<br><span class='muted'>" + when + "</span></span>" +
+            '<span>' + rcpt + (o.status !== "approved" ? ' <button class="ghostbtn" data-sdel="' + o.id + '" type="button">✕</button>' : "") + "</span></div>";
+        }
+      });
+      $("#admOrders").innerHTML = oh;
+    } else {
     var orders = getOrders();
     if (!orders.length) oh = '<div class="muted">No top-up orders yet — tap I HAVE PAID in the wallet to create one.</div>';
     orders.slice(0, 20).forEach(function (o) {
@@ -1705,6 +1869,7 @@ a{color:var(--main)}
       }
     });
     $("#admOrders").innerHTML = oh;
+    }
     var wh = "";
     var wds = api.withdrawals(null);
     if (!wds.length) wh = '<div class="muted">No withdrawals requested.</div>';
@@ -1734,6 +1899,57 @@ a{color:var(--main)}
       if (ap) { var r = api.approveOrder(ap); toast(r.ok ? "Approved — coins credited" : "Approve failed: " + r.error); renderAdmin(); return; }
       var rj = t.getAttribute("data-reject");
       if (rj) { api.rejectOrder(rj); toast("Order rejected"); renderAdmin(); return; }
+      // Shared queue actions (developer only; RLS enforces on the server too).
+      var sa = t.getAttribute("data-sapprove");
+      if (sa) {
+        toast("Approving — crediting user…");
+        api.decideServerOrder(sa, true).then(function (r) {
+          toast(r.ok ? "Approved — coins sent to user account" : "Approve failed: " + r.error);
+          refreshServerOrders();
+        });
+        return;
+      }
+      var srj = t.getAttribute("data-sreject");
+      if (srj) {
+        var reason = prompt("Decline reason (the user will see this):", "Receipt could not be verified");
+        if (reason == null) return;
+        toast("Declining — notifying user…");
+        api.decideServerOrder(srj, false, reason).then(function (r) {
+          toast(r.ok ? "Declined — user notified" : "Decline failed: " + r.error);
+          refreshServerOrders();
+        });
+        return;
+      }
+      var sv = t.getAttribute("data-sview");
+      if (sv) {
+        var so = null, si;
+        for (si = 0; si < serverOrders.length; si++) if (serverOrders[si].id === sv) so = serverOrders[si];
+        if (so && so.proof_url) {
+          var im = $("#imgLightImg"); if (im) im.src = so.proof_url;
+          var lb = $("#imgLight"); if (lb) lb.hidden = false;
+        } else toast("No receipt on this order");
+        return;
+      }
+      var sd = t.getAttribute("data-sdel");
+      if (sd) {
+        api.deleteServerOrder(sd).then(function (r) {
+          toast(r.ok ? "Order deleted" : "Kept: " + r.error);
+          refreshServerOrders();
+        });
+        return;
+      }
+      var srv = t.getAttribute("data-srevoke");
+      if (srv) {
+        if (!confirm("Revoke this user account for a fake receipt? They will be signed out immediately.")) return;
+        var rr = prompt("Revoke reason (seen by the user):", "Fake receipt");
+        if (rr == null) return;
+        api.revokeUser(srv, rr).then(function (r) {
+          toast(r.ok ? "User revoked" : "Revoke failed: " + r.error);
+          refreshServerOrders();
+        });
+        return;
+      }
+      if (t.id === "srvRefresh") { refreshServerOrders(); return; }
       var pay = t.getAttribute("data-pay");
       if (pay) {
         var ref = prompt("Payout reference (GCash/Maya ref #):", "");
@@ -2280,8 +2496,13 @@ a{color:var(--main)}
       const sess = await sb.auth.getSession();
       const u = sess && sess.data && sess.data.session && sess.data.session.user;
       currentUser = u || null;
-      if (currentUser) { await ensureProfile(sb, currentUser); await watchProfile(sb, currentUser.id); }
-      else await unwatchProfile();
+      if (currentUser) {
+        await ensureProfile(sb, currentUser);
+        await watchProfile(sb, currentUser.id);
+        const ban = await checkBanned(sb, currentUser.id);
+        if (ban) { await enforceBan(ban); return; }
+        await watchNotifications(sb, currentUser.id);
+      } else { await unwatchProfile(); await unwatchNotifications(); }
       refreshAuthUI();
       if (currentUser) cleanupOwnStale();
       // Landed here from an email-confirm link (Supabase redirects back with ?code=).
@@ -2296,12 +2517,16 @@ a{color:var(--main)}
             const sb2 = await loadSB();
             await ensureProfile(sb2, currentUser);
             await watchProfile(sb2, currentUser.id);
+            const ban = await checkBanned(sb2, currentUser.id);
+            if (ban) { await enforceBan(ban); return; }
+            await watchNotifications(sb2, currentUser.id);
             cleanupOwnStale();
           } catch (e) {}
         } else {
           currentRole = "viewer";
           currentName = "guest";
           await unwatchProfile();
+          await unwatchNotifications();
         }
         refreshAuthUI();
       });
@@ -2400,6 +2625,7 @@ a{color:var(--main)}
       try { await (await loadSB()).auth.signOut(); } catch (e) {}
       currentUser = null; currentName = "guest"; currentRole = "viewer";
       await unwatchProfile();
+      await unwatchNotifications();
       refreshAuthUI();
     } else openLogin();
   }
@@ -2533,6 +2759,81 @@ a{color:var(--main)}
         });
       } catch (e) { /* history only; local wallet is still the balance truth */ }
     })();
+  }
+
+  // ---------- Top-up pipeline (server queue the developer approves) ----------
+  // Called by the wallet after I HAVE PAID. The local pending row still covers
+  // the user if this fails; the server row is what the developer approves.
+  async function submitTopupOrder(o) {
+    if (!backendReady() || !currentUser || !o) return null;
+    try {
+      const sb = await loadSB();
+      const res = await sb.from("topup_orders").insert({
+        user_id: currentUser.id, package_id: o.pkgId || "custom",
+        tokens: o.tokens || 0, amount_text: o.price || "",
+        method: o.method || "", reference: o.ref || "",
+        proof_url: o.receipt || null, status: "pending"
+      }).select("id").single();
+      if (res.error) throw res.error;
+      return res.data && res.data.id;
+    } catch (e) { return null; }
+  }
+
+  // ---------- Account notices (approved / declined / revoked) ----------
+  // The developer's decision lands here live as a bottom-sheet dialog.
+  let notifChannel = null;
+  async function unwatchNotifications() {
+    try {
+      if (notifChannel) await (await loadSB()).removeChannel(notifChannel);
+    } catch (e) {}
+    notifChannel = null;
+  }
+  async function watchNotifications(sb, id) {
+    await unwatchNotifications();
+    if (!id) return;
+    try {
+      notifChannel = sb.channel("notif-" + id)
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications", filter: "user_id=eq." + id },
+          (p) => {
+            try {
+              const n = p.new || {};
+              const kind = n.kind || "info";
+              if (kind === "ban") { enforceBan({ reason: n.body || "" }); return; }
+              if (window.Livesify && window.Livesify.showNotice)
+                window.Livesify.showNotice({
+                  emoji: kind === "approved" ? "✅" : kind === "declined" ? "❌" : "📢",
+                  title: n.title || "Notice", body: n.body || "",
+                  contact: kind === "declined", notifId: n.id || null
+                });
+            } catch (e) {}
+          })
+        .subscribe();
+    } catch (e) {}
+  }
+  async function markNotifRead(id) {
+    if (!id) return;
+    try { await (await loadSB()).from("notifications").update({ is_read: true }).eq("id", id); } catch (e) {}
+  }
+  // Revoked accounts are signed out on the spot (checked at every login).
+  async function checkBanned(sb, id) {
+    if (!id) return null;
+    try {
+      const res = await sb.from("banned_users").select("user_id,reason").eq("user_id", id).maybeSingle();
+      return (res.data || null);
+    } catch (e) { return false; }
+  }
+  async function enforceBan(row) {
+    try { await (await loadSB()).auth.signOut(); } catch (e) {}
+    currentUser = null; currentName = "guest"; currentRole = "viewer";
+    await unwatchProfile();
+    await unwatchNotifications();
+    refreshAuthUI();
+    if (window.Livesify && window.Livesify.showNotice)
+      window.Livesify.showNotice({
+        emoji: "🚫", title: "Account revoked",
+        body: ((row && row.reason) ? row.reason + " — " : "") + "Contact the developer if you think this is a mistake.",
+        contact: true, notifId: null
+      });
   }
 
   // ---------- Viewer ----------
@@ -2679,6 +2980,11 @@ a{color:var(--main)}
       window.Livesify.devLabel = devLabel;
       window.Livesify.adoptRoom = adoptRoom;
       window.Livesify.isPublishing = isPublishing;
+      window.Livesify.backendOn = backendReady;
+      window.Livesify.getSB = loadSB;
+      window.Livesify.myId = function () { return currentUser && currentUser.id; };
+      window.Livesify.submitTopupOrder = submitTopupOrder;
+      window.Livesify.markNotifRead = markNotifRead;
     }
     const bb = $("#bioBtn");
     if (bb) bb.addEventListener("click", async () => {
