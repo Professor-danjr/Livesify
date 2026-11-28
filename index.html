@@ -243,6 +243,23 @@ a{color:var(--main)}
 #earnTxs,#admOrders,#admWds{margin:.3rem 0 .6rem}
 #earnTxs .hrow,#admOrders .hrow,#admWds .hrow{align-items:center;gap:.5rem}
 #earnTxs .hrow b,#admOrders .hrow b,#admWds .hrow b{font-size:.82rem}
+/* Revenue Center tabs (developer): Top-ups / Payouts / Leaders / Settings */
+.atabs{display:flex;gap:.4rem;margin:.6rem 0;flex-wrap:wrap}
+.atab{flex:1;min-width:0;background:var(--card2);border:1px solid var(--line);color:var(--muted);
+  border-radius:999px;padding:.5rem .3rem;font-size:.8rem;font-weight:700;white-space:nowrap}
+.atab.on{background:var(--main);border-color:var(--main);color:#fff}
+.atabpage{display:none}
+.atabpage.on{display:block}
+.pendbadge{background:#ff3b30;color:#fff;border-radius:999px;font-size:.68rem;padding:.1rem .45rem;margin-left:.2rem}
+.atab.on .pendbadge{background:#fff;color:var(--main)}
+/* Top-up order cards: one pending request per card, big Approve button */
+.ocard{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:.7rem;margin:.5rem 0}
+.oinfo{font-size:.85rem;margin-bottom:.55rem}
+.oinfo .muted{font-size:.75rem}
+.obtns{display:flex;gap:.4rem;flex-wrap:wrap}
+.obtns .ghostbtn{flex:1;min-width:0;padding:.55rem .3rem;font-size:.78rem}
+.approvebtn{flex:2;min-width:120px;background:#22c55e;border:none;color:#fff;font-weight:800;
+  border-radius:14px;padding:.6rem .8rem;font-size:.9rem}
 @media(min-width:700px){.cover{height:180px}}
 @media(max-width:400px){
   .topbar{gap:.35rem;padding:.7rem .5rem}
@@ -522,7 +539,6 @@ a{color:var(--main)}
   </div>
 </div>
 
-
 <script src="supabase/supabase-config.js?v=2"></script>
 <script>
 /* Livesify — original front-end. Rooms, chat and balances come from real data (Supabase backend). */
@@ -604,6 +620,13 @@ a{color:var(--main)}
     history.unshift({ t: new Date().toLocaleString(), label: label, amount: "-" + tokens });
     save(WKEY, wallet); save(HKEY, history.slice(0, 50));
     renderWallet(); return true;
+  }
+  // Server balance push (called by live.js when the backend balance changes:
+  // login, approved notice, realtime profile update). Same value the revenue
+  // mirror stores — both read one localStorage key.
+  function syncCoins(n) {
+    wallet.tokens = Math.max(0, Math.round(Number(n) || 0));
+    save(WKEY, wallet); renderWallet();
   }
 
   // ---------- Helpers ----------
@@ -1093,7 +1116,7 @@ a{color:var(--main)}
     if (tab === "explore") renderExplore();
     if (tab === "match") renderMatch();
     if (tab === "message") renderMessages();
-    if (tab === "mine") { renderWallet(); renderPackages(); }
+    if (tab === "mine") { renderWallet(); renderPackages(); try { if (window.Livesify && window.Livesify.refreshBalance) window.Livesify.refreshBalance(); } catch (e) {} }
     try { window.scrollTo(0, 0); } catch (e) {}
   }
 
@@ -1564,9 +1587,9 @@ a{color:var(--main)}
     } catch (e) {}
   }
 
-  function openWallet() { renderWallet(); renderPackages(); $("#walletModal").hidden = false; }
+  function openWallet() { renderWallet(); renderPackages(); $("#walletModal").hidden = false; try { if (window.Livesify && window.Livesify.refreshBalance) window.Livesify.refreshBalance(); } catch (e) {} }
 
-  window.Livesify = { go: go, openWallet: openWallet, credit: credit, METHODS: METHODS,
+  window.Livesify = { go: go, openWallet: openWallet, credit: credit, syncCoins: syncCoins, METHODS: METHODS,
     addLocalRoom: addLocalRoom, removeLocalRoom: removeLocalRoom,
     openRoom: openRoom, closeRoomIf: closeRoomIf, addChat: addChat,
     showNotice: showNotice };
@@ -1856,6 +1879,16 @@ a{color:var(--main)}
   }
   function walletGet() { return load(WKEY, { tokens: 0, diamonds: 0 }); }
   function walletSet(w) { save(WKEY, w); refreshWalletDom(w.tokens); }
+  // Server truth → local mirror. When the backend is on, profiles.tokens is
+  // the real balance; this copies it down so the wallet screen and gift
+  // sending use the same coins the developer just approved.
+  function syncServerBalance(tokens, label) {
+    tokens = Math.max(0, Math.round(Number(tokens) || 0));
+    var w = walletGet(); w.tokens = tokens; walletSet(w);
+    if (label) histPush(label, "+" + tokens);
+    rerenderAdminIfOpen();
+    return tokens;
+  }
   function histPush(label, amount) {
     var h = load(HKEY, []);
     h.unshift({ t: new Date().toLocaleString(), label: label, amount: amount });
@@ -1893,6 +1926,7 @@ a{color:var(--main)}
     lots: function () { return getStore().lots.slice(); },
     gifts: function () { return getStore().gifts.slice(); },
     orders: getOrders,
+    syncServerBalance: syncServerBalance,
 
     recordOrder: function (pkg, methodLabel, opts) {
       var orders = getOrders();
@@ -1993,6 +2027,8 @@ a{color:var(--main)}
     },
     refreshServerOrders: function () { return refreshServerOrders(); },
     // Approve → coins credited to the USER's account (ledger + token cache).
+    // Uses the atomic fn_approve_topup_order RPC (needs wallet-sync.sql run once);
+    // falls back to the legacy multi-step on databases without the function.
     decideServerOrder: async function (id, approve, reason) {
       try {
         var L = window.Livesify, sb = await L.getSB(), me = L.myId();
@@ -2001,24 +2037,41 @@ a{color:var(--main)}
         if (!o) return { ok: false, error: "order_not_found" };
         if (o.status !== "pending") return { ok: false, error: "order_not_pending" };
         if (approve) {
-          var li = await sb.from("wallet_ledger").insert({
-            user_id: o.user_id, delta: o.tokens, reason: "top-up approved", ref: o.reference || ""
-          });
-          if (li.error) throw li.error;
-          var pr = await sb.from("profiles").select("tokens").eq("id", o.user_id).maybeSingle();
-          if (pr.error) throw pr.error;
-          var cur = (pr.data && pr.data.tokens) || 0;
-          var pu = await sb.from("profiles").update({ tokens: cur + o.tokens }).eq("id", o.user_id);
-          if (pu.error) throw pu.error;
-          var ou = await sb.from("topup_orders").update({
-            status: "approved", decided_by: me, decided_at: new Date().toISOString()
-          }).eq("id", id);
-          if (ou.error) throw ou.error;
-          await sb.from("notifications").insert({
-            user_id: o.user_id, kind: "approved", title: "Top-up approved",
-            body: "+" + o.tokens + " coins are now in your account. Enjoy! 🪙"
-          });
-          return { ok: true };
+          var credited = o.tokens, newBal = null, usedRpc = false;
+          try {
+            var rpc = await sb.rpc("fn_approve_topup_order", { p_order: id });
+            if (!rpc.error) {
+              usedRpc = true;
+              credited = (rpc.data && rpc.data.tokens) || o.tokens;
+              newBal = rpc.data ? rpc.data.balance : null;
+            } else if (!/function|not found|could not find|PGRST/i.test((rpc.error.message || "") + (rpc.error.code || ""))) {
+              throw rpc.error;
+            }
+          } catch (e) {
+            if (!/function|not found|could not find|PGRST/i.test((e && e.message) || "")) return { ok: false, error: (e && e.message) || String(e) };
+          }
+          if (!usedRpc) {
+            // Legacy path (pre-wallet-sync.sql databases): same steps, not atomic.
+            var li = await sb.from("wallet_ledger").insert({
+              user_id: o.user_id, delta: o.tokens, reason: "top-up approved", ref: o.reference || ""
+            });
+            if (li.error) throw li.error;
+            var pr = await sb.from("profiles").select("tokens").eq("id", o.user_id).maybeSingle();
+            if (pr.error) throw pr.error;
+            var cur = (pr.data && pr.data.tokens) || 0;
+            var pu = await sb.from("profiles").update({ tokens: cur + o.tokens }).eq("id", o.user_id);
+            if (pu.error) throw pu.error;
+            var ou = await sb.from("topup_orders").update({
+              status: "approved", decided_by: me, decided_at: new Date().toISOString()
+            }).eq("id", id);
+            if (ou.error) throw ou.error;
+            await sb.from("notifications").insert({
+              user_id: o.user_id, kind: "approved", title: "Top-up approved",
+              body: "+" + o.tokens + " coins are now in your account. Enjoy! 🪙"
+            });
+            newBal = cur + o.tokens;
+          }
+          return { ok: true, credited: credited, balance: newBal };
         }
         var du = await sb.from("topup_orders").update({
           status: "declined", decline_reason: reason || "",
@@ -2031,6 +2084,37 @@ a{color:var(--main)}
         });
         return { ok: true };
       } catch (e) { return { ok: false, error: (e && e.message) || String(e) }; }
+    },
+    // Spend the SERVER balance (needs wallet-sync.sql). The server checks the
+    // balance and rejects overdrafts, so the screen can never show coins that
+    // don't exist — no matter what the client does.
+    spendServerCoins: async function (amount, reason, ref) {
+      try {
+        var L2 = window.Livesify;
+        if (!L2 || !L2.backendOn || !L2.backendOn()) return { ok: true, local: true };
+        var sb2 = await L2.getSB();
+        var rpc2 = await sb2.rpc("fn_spend_coins", {
+          p_amount: Math.round(amount), p_reason: reason || "gift", p_ref: ref || ""
+        });
+        if (rpc2.error) throw rpc2.error;
+        return { ok: true, balance: rpc2.data ? rpc2.data.balance : null };
+      } catch (e2) { return { ok: false, error: (e2 && e2.message) || String(e2) }; }
+    },
+    // Mirror a local gift deduct onto the server. On success the wallet snaps
+    // to the server truth; on failure (balance drifted) the local deduct is
+    // refunded and the wallet re-syncs, so coins never silently vanish.
+    mirrorGiftSpend: async function (cost, roomLabel) {
+      var r = await api.spendServerCoins(cost, "gift", roomLabel || "");
+      if (r.ok && r.balance != null) { try { syncServerBalance(r.balance); } catch (e) {} }
+      else if (!r.ok && !r.local) {
+        try {
+          var w = walletGet(); w.tokens += cost; walletSet(w);
+          histPush("Gift sync refund", "+" + cost);
+        } catch (e) {}
+        try { if (window.Livesify && window.Livesify.refreshBalance) window.Livesify.refreshBalance(); } catch (e) {}
+        toast("Balance synced — gift refunded, try again");
+      }
+      return r;
     },
     deleteServerOrder: async function (id) {
       try {
@@ -2083,6 +2167,12 @@ a{color:var(--main)}
         if (!r.dup) {
           var w = walletGet(); w.tokens -= r.tx.tokens; walletSet(w);
           histPush("Gift " + gift.name + " to " + room.name, "-" + r.tx.tokens);
+          // Mirror onto the server balance (no-op offline). Keeps the screen
+          // and the server in agreement; refunds locally if the server refuses.
+          try {
+            if (window.Livesify && window.Livesify.backendOn && window.Livesify.backendOn())
+              api.mirrorGiftSpend(r.tx.tokens, room.id);
+          } catch (e) {}
         }
         rerenderAdminIfOpen();
         return { ok: true, tx: r.tx, dup: r.dup };
@@ -2402,20 +2492,29 @@ a{color:var(--main)}
       "</div></div>" +
       '<div class="modal" id="adminModal" hidden><div class="mbox">' +
       '<div style="display:flex;align-items:center"><h2>📊 Revenue Center</h2><span style="flex:1"></span><button class="iconbtn" data-close="adminModal" type="button">✕</button></div>' +
-      '<div class="muted">Developer area · <b id="admWho">—</b>. Demo ledger on this device — the same math runs server-side (Supabase functions) once wired, and only then is it financial truth. Gross − fees/taxes = net; fees &amp; expenses are tracked as separate ledger entries, never silently deducted.</div>' +
+      '<div class="muted">Developer area · <b id="admWho">—</b>. Approvals credit coins instantly; every action is audited.</div>' +
       '<div class="statgrid" id="admStats"></div>' +
-      '<div class="sec-title" style="font-size:.9rem">🏆 Host leaderboard — biggest withdrawable on top</div>' +
-      '<div class="muted">Sorted by withdrawable balance. A host slides down when others overtake them, and drops off the top automatically once they withdraw (balance → ₱0).</div><div class="btnrow"><span class="muted">Live ranking</span><button class="ghostbtn" id="srvLeaderRefresh" type="button">↻ Refresh leaders</button></div><div id="admLeaders"></div>' +
-      '<div class="btnrow"><span class="muted">Range</span><span id="admRange"></span><span id="admCustom" hidden><input type="date" id="admFrom"> – <input type="date" id="admTo"></span>' +
-      '<button class="ghostbtn" id="csvBtn" type="button">Export CSV</button></div>' +
-      '<div class="sec-title" style="font-size:.9rem">Top-up orders (verify → credit)</div><div id="admOrders"></div>' +
-      '<div class="sec-title" style="font-size:.9rem">Withdrawals (approve → pay)</div><div id="admWds"></div>' +
+      '<div class="atabs" role="tablist">' +
+      '<button class="atab on" data-atab="topups" type="button">💰 Top-ups <b id="admPendBadge" class="pendbadge" hidden></b></button>' +
+      '<button class="atab" data-atab="wds" type="button">💸 Payouts</button>' +
+      '<button class="atab" data-atab="leaders" type="button">🏆 Leaders</button>' +
+      '<button class="atab" data-atab="settings" type="button">⚙️ Settings</button></div>' +
+      '<div class="atabpage on" id="atab-topups"><div id="admOrders"></div></div>' +
+      '<div class="atabpage" id="atab-wds"><div id="admWds"></div></div>' +
+      '<div class="atabpage" id="atab-leaders">' +
+      '<div class="muted">Biggest withdrawable balance on top. A host slides down when overtaken, and drops off after payout.</div>' +
+      '<div class="btnrow"><button class="ghostbtn" id="srvLeaderRefresh" type="button">↻ Refresh leaders</button></div><div id="admLeaders"></div></div>' +
+      '<div class="atabpage" id="atab-settings">' +
+      '<div class="btnrow"><button class="ghostbtn" id="csvBtn" type="button">Export CSV</button>' +
+      '<span class="muted">Range</span><span id="admRange"></span></div>' +
+      '<div id="admCustom" hidden><input type="date" id="admFrom"> – <input type="date" id="admTo"></div>' +
       '<div class="sec-title" style="font-size:.9rem">Split settings (future gifts only)</div>' +
       '<div class="btnrow"><label class="muted">Host % <input id="cfgHost" inputmode="decimal" style="width:5rem" value="50"></label>' +
       '<label class="muted">Min payout ₱ <input id="cfgMin" inputmode="decimal" style="width:6rem"></label>' +
       '<label class="muted">Fee ₱ <input id="cfgFee" inputmode="decimal" style="width:6rem"></label>' +
       '<button class="paybtn" id="cfgSave" type="button">Save</button></div>' +
       '<div class="muted" id="cfgMsg"></div>' +
+      "</div>" +
       "</div></div>";
     document.body.appendChild(wrap);
     $all("[data-close]", wrap).forEach(function (b) {
@@ -2545,6 +2644,11 @@ a{color:var(--main)}
     ensureModals();
     renderAdmin();
     $("#adminModal").hidden = false;
+    // Always land on Top-ups (the daily job); other tabs are one tap away.
+    try {
+      $all(".atab").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-atab") === "topups"); });
+      $all(".atabpage").forEach(function (p) { p.classList.toggle("on", p.id === "atab-topups"); });
+    } catch (e) {}
     // Shared queue: pull the latest requests the moment the dashboard opens.
     if (api.useServerOrders()) {
       $("#admOrders").innerHTML = '<div class="muted">Loading shared queue…</div>';
@@ -2602,25 +2706,42 @@ a{color:var(--main)}
     } catch (e) {}
     var oh = "";
     if (api.useServerOrders()) {
-      // Shared queue: real user requests (approve = coins credited).
-      oh = '<div class="btnrow"><span class="muted">Shared queue</span><button class="ghostbtn" id="srvRefresh" type="button">↻ Refresh</button></div>';
+      // Shared queue: real user requests. Pending first with big Approve
+      // buttons; decided orders collapse into a short history.
+      var pend = serverOrders.filter(function (x) { return x.status === "pending"; });
+      var done = serverOrders.filter(function (x) { return x.status !== "pending"; });
+      var badge = $("#admPendBadge");
+      if (badge) { badge.hidden = !pend.length; badge.textContent = pend.length ? pend.length + " pending" : ""; }
+      oh = '<div class="btnrow"><span class="muted">Shared queue · ' + pend.length + ' waiting</span><button class="ghostbtn" id="srvRefresh" type="button">↻ Refresh</button></div>';
       if (!serverOrders.length) oh += '<div class="muted">No requests yet — user taps I HAVE PAID appear here live.</div>';
-      serverOrders.slice(0, 30).forEach(function (o) {
+      pend.slice(0, 30).forEach(function (o) {
         var who2 = esc(api.serverName(o.user_id));
         var rcpt = o.proof_url
           ? '<button class="ghostbtn" data-sview="' + o.id + '" type="button">🧾 Receipt</button>'
           : "<span class='muted'>no receipt</span>";
         var when = o.created_at ? new Date(o.created_at).toLocaleString() : "";
-        if (o.status === "pending") {
-          oh += '<div class="hrow"><span><b>' + who2 + "</b> · " + o.tokens + " coins · " + esc(o.method || "") + " " + esc(o.amount_text || "") + "<br><span class='muted'>" + esc(o.reference || "") + " · " + when + "</span></span>" +
-            '<span>' + rcpt + ' <button class="paybtn" data-sapprove="' + o.id + '" type="button">Approve</button> <button class="ghostbtn" data-sreject="' + o.id + '" type="button">Decline</button> <button class="ghostbtn" data-sdel="' + o.id + '" type="button">✕</button> <button class="ghostbtn" data-srevoke="' + o.user_id + '" type="button">🚫</button></span></div>';
-        } else {
-          oh += '<div class="hrow"><span><b>' + who2 + "</b> · " + o.tokens + " coins · " + esc(o.status) + (o.decline_reason ? " · " + esc(o.decline_reason) : "") + "<br><span class='muted'>" + when + "</span></span>" +
-            '<span>' + rcpt + (o.status !== "approved" ? ' <button class="ghostbtn" data-sdel="' + o.id + '" type="button">✕</button>' : "") + "</span></div>";
-        }
+        oh += '<div class="ocard"><div class="oinfo"><b>' + who2 + "</b> · 🪙" + o.tokens + " coins · " + esc(o.method || "") + " " + esc(o.amount_text || "") + "<br><span class='muted'>" + esc(o.reference || "") + " · " + when + "</span></div>" +
+          '<div class="obtns">' + rcpt + ' <button class="approvebtn" data-sapprove="' + o.id + '" type="button">Approve ✓</button> <button class="ghostbtn" data-sreject="' + o.id + '" type="button">Decline</button> <button class="ghostbtn" data-sdel="' + o.id + '" type="button" title="Delete">✕</button> <button class="ghostbtn" data-srevoke="' + o.user_id + '" type="button" title="Revoke user">🚫</button></div></div>';
       });
+      if (done.length) {
+        oh += '<div class="muted" style="margin-top:.6rem">History (' + done.length + ')</div>';
+        done.slice(0, 10).forEach(function (o) {
+          var who3 = esc(api.serverName(o.user_id));
+          var rcpt3 = o.proof_url
+            ? '<button class="ghostbtn" data-sview="' + o.id + '" type="button">🧾</button>'
+            : "";
+          var when3 = o.created_at ? new Date(o.created_at).toLocaleString() : "";
+          oh += '<div class="hrow"><span><b>' + who3 + "</b> · " + o.tokens + " coins · " + esc(o.status) + (o.decline_reason ? " · " + esc(o.decline_reason) : "") + "<br><span class='muted'>" + when3 + "</span></span>" +
+            '<span>' + rcpt3 + (o.status !== "approved" ? ' <button class="ghostbtn" data-sdel="' + o.id + '" type="button">✕</button>' : "") + "</span></div>";
+        });
+      }
       $("#admOrders").innerHTML = oh;
     } else {
+    var badge0 = $("#admPendBadge");
+    if (badge0) {
+      var n0 = getOrders().filter(function (x) { return x.status === "pending"; }).length;
+      badge0.hidden = !n0; badge0.textContent = n0 ? n0 + " pending" : "";
+    }
     var orders = getOrders();
     if (!orders.length) oh = '<div class="muted">No top-up orders yet — tap I HAVE PAID in the wallet to create one.</div>';
     orders.slice(0, 20).forEach(function (o) {
@@ -2661,6 +2782,13 @@ a{color:var(--main)}
         if (window.Livesify && window.Livesify.requireDeveloper && window.Livesify.requireDeveloper()) return;
         openAdmin(); return;
       }
+      // Revenue Center tabs: Top-ups / Payouts / Leaders / Settings.
+      var at = t.getAttribute("data-atab");
+      if (at) {
+        $all(".atab").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-atab") === at); });
+        $all(".atabpage").forEach(function (p) { p.classList.toggle("on", p.id === "atab-" + at); });
+        return;
+      }
       if (t.getAttribute("data-range")) return; // handled on change
       var ap = t.getAttribute("data-approve");
       if (ap) { var r = api.approveOrder(ap); toast(r.ok ? "Approved — coins credited" : "Approve failed: " + r.error); renderAdmin(); return; }
@@ -2671,7 +2799,7 @@ a{color:var(--main)}
       if (sa) {
         toast("Approving — crediting user…");
         api.decideServerOrder(sa, true).then(function (r) {
-          toast(r.ok ? "Approved — coins sent to user account" : "Approve failed: " + r.error);
+          toast(r.ok ? ("Approved ✓ +" + (r.credited || "") + " coins sent to user account") : "Approve failed: " + r.error);
           refreshServerOrders();
         });
         return;
@@ -3587,6 +3715,7 @@ a{color:var(--main)}
   let currentUser = null;   // supabase auth user
   let currentName = "guest";
   let currentRole = "viewer"; // viewer | host | developer (server is the truth)
+  let currentTokens = 0;      // server coin balance (profiles.tokens)
   let profileChannel = null;
   function isDeveloper() { return !!currentUser && currentRole === "developer"; }
   function devLabel() {
@@ -3638,22 +3767,28 @@ a{color:var(--main)}
   async function ensureProfile(sb, user, preferred) {
     // Username typed at signup survives email confirmation: it is stashed in
     // localStorage at signup time and applied here on first login.
+    // The server coin balance (tokens) is also pulled here so the wallet
+    // shows the real coins — including ones just approved by the developer.
     let stored = null;
     try { stored = localStorage.getItem("livesify_signup_name") || null; } catch (e) {}
     if (stored) stored = String(stored).slice(0, 24);
     const fallback = String(preferred || stored || (user.email || "user").split("@")[0]).slice(0, 24) || "user";
     try {
-      const res = await sb.from("profiles").select("username,role").eq("id", user.id).maybeSingle();
+      const res = await sb.from("profiles").select("username,role,tokens").eq("id", user.id).maybeSingle();
       if (res.error || !res.data) {
         const ins = await sb.from("profiles").insert({ id: user.id, username: fallback });
         if (!ins.error) {
           currentName = fallback; currentRole = "viewer";
+          currentTokens = 0;
           try { localStorage.removeItem("livesify_signup_name"); } catch (e) {}
+          syncCoinsToUI(0, null);
           refreshAuthUI(); return;
         }
       } else {
         currentName = res.data.username || fallback;
         currentRole = res.data.role || "viewer";
+        currentTokens = Math.max(0, res.data.tokens | 0);
+        syncCoinsToUI(currentTokens, null);
         // Username is set ONCE (typed at signup) and can only be changed
         // in the profile (Mine tab) — never auto-asked on refresh.
         if (stored && stored !== currentName) {
@@ -3687,11 +3822,41 @@ a{color:var(--main)}
               const r = p.new || {};
               if (r.username) currentName = String(r.username).slice(0, 24);
               if (r.role) currentRole = r.role;
+              // Server balance changed (e.g. developer just approved a top-up
+              // or a gift was mirrored): push it to the wallet instantly.
+              // Needs wallet-sync.sql (profiles in the realtime publication).
+              if (r.tokens != null) {
+                currentTokens = Math.max(0, r.tokens | 0);
+                syncCoinsToUI(currentTokens, null);
+              }
               refreshAuthUI();
             } catch (e) {}
           })
         .subscribe();
     } catch (e) {}
+  }
+  // Push a server coin balance into every local wallet copy (elive wallet +
+  // revenue mirror share one localStorage key but keep separate in-memory
+  // copies, so both must be updated or the screen and gifts disagree).
+  function syncCoinsToUI(t, label) {
+    t = Math.max(0, Math.round(Number(t) || 0));
+    try { if (window.Revenue && window.Revenue.syncServerBalance) window.Revenue.syncServerBalance(t, label); } catch (e) {}
+    try {
+      const L = window.Livesify;
+      if (L && L.syncCoins) L.syncCoins(t);
+    } catch (e) {}
+  }
+  // Pull the server balance now (wallet open, approved notice, manual refresh).
+  async function refreshBalance() {
+    if (!backendReady() || !currentUser) return null;
+    try {
+      const sb = await loadSB();
+      const res = await sb.from("profiles").select("tokens").eq("id", currentUser.id).maybeSingle();
+      if (res.error || !res.data) return null;
+      currentTokens = Math.max(0, res.data.tokens | 0);
+      syncCoinsToUI(currentTokens, null);
+      return currentTokens;
+    } catch (e) { return null; }
   }
   async function initAuth() {
     try {
@@ -4008,6 +4173,9 @@ a{color:var(--main)}
               const n = p.new || {};
               const kind = n.kind || "info";
               if (kind === "ban") { enforceBan({ reason: n.body || "" }); return; }
+              // Approved top-up: the coins are already in profiles.tokens —
+              // pull the fresh balance so the pop-up and the wallet agree.
+              if (kind === "approved") { try { refreshBalance(); } catch (e2) {} }
               if (window.Livesify && window.Livesify.showNotice)
                 window.Livesify.showNotice({
                   emoji: kind === "approved" ? "✅" : kind === "declined" ? "❌" : "📢",
@@ -4211,6 +4379,7 @@ a{color:var(--main)}
       window.Livesify.myId = function () { return currentUser && currentUser.id; };
       window.Livesify.submitTopupOrder = submitTopupOrder;
       window.Livesify.markNotifRead = markNotifRead;
+      window.Livesify.refreshBalance = refreshBalance;
       window.Livesify.guestJoin = guestJoin;
       window.Livesify.guestLeave = guestLeave;
       window.Livesify.isGuesting = isGuesting;
