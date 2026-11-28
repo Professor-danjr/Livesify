@@ -554,6 +554,7 @@ a{color:var(--main)}
     const se0 = $("#sendChat"); if (se0) se0.disabled = false;
     const ci0 = $("#chatInput"); if (ci0) ci0.disabled = false;
     setEndedBanner(false);
+    setStandby(false);
     const ph0 = $("#roomPlaceholder");
     if (ph0 && ph0.dataset.orig) { ph0.innerHTML = ph0.dataset.orig; delete ph0.dataset.orig; }
     const gr = $("#giftRow"); gr.innerHTML = "";
@@ -735,9 +736,53 @@ a{color:var(--main)}
       currentRoom = null;
       $("#roomOverlay").hidden = true;
       setEndedBanner(false);
+      setStandby(false);
       document.dispatchEvent(new CustomEvent("livefans:room-close"));
     }
   }
+
+  // "Standby" overlay: the host stepped away (back button / backgrounded tab).
+  // If nothing returns within 60s, live.js auto-ends the room.
+  let standbyIv = null;
+  function setStandby(on, until) {
+    try { if (standbyIv) clearInterval(standbyIv); } catch (e) {}
+    standbyIv = null;
+    let b = $("#roomStandby");
+    if (on) {
+      if (!b) {
+        b = document.createElement("div");
+        b.id = "roomStandby";
+        b.style.cssText = "position:absolute;inset:0;display:flex;flex-direction:column;gap:.4rem;align-items:center;justify-content:center;background:rgba(0,0,0,.55);color:#fff;font-weight:800;text-align:center;padding:1rem;z-index:5";
+        const vb = $("#roomCover");
+        if (vb) vb.appendChild(b);
+      }
+      b.hidden = false;
+      const tick = () => {
+        const s = Math.max(0, Math.ceil(((until || Date.now()) - Date.now()) / 1000));
+        b.innerHTML = '<div style="font-size:2rem">⏳</div><div>Standby — waiting for host…</div><div class="muted">auto-ends in ' + s + 's</div>';
+        if (s <= 0 && standbyIv) { clearInterval(standbyIv); standbyIv = null; }
+      };
+      tick();
+      standbyIv = setInterval(tick, 1000);
+    } else if (b) b.hidden = true;
+  }
+
+  document.addEventListener("livefans:room-standby", (e) => {
+    try {
+      const d = e && e.detail ? e.detail : {};
+      if (!d.roomId || !currentRoom || currentRoom.id !== d.roomId) return;
+      setStandby(true, d.until);
+    } catch (err) {}
+  });
+  document.addEventListener("livefans:room-resumed", (e) => {
+    try {
+      const d = e && e.detail ? e.detail : {};
+      if (!d.roomId || !currentRoom || currentRoom.id !== d.roomId) return;
+      setStandby(false);
+      addChat("System", "Host is back 🎉");
+      toast("Host is back");
+    } catch (err) {}
+  });
 
   // When a room disappears while someone watches it, freeze it in an ended state.
   document.addEventListener("livefans:room-ended", (e) => {
@@ -746,6 +791,7 @@ a{color:var(--main)}
       if (!id || !currentRoom || currentRoom.id !== id) return;
       if (currentRoom._endedShown) return; // duplicate event (realtime + poll)
       currentRoom._endedShown = true;
+      setStandby(false); // standby over: the end is final
       $("#roomMeta").textContent = "🔴 Live ended";
       const gr = $("#giftRow"); if (gr) gr.querySelectorAll("button").forEach(b => { b.disabled = true; });
       const se = $("#sendChat"); if (se) se.disabled = true;
@@ -1849,6 +1895,7 @@ a{color:var(--main)}
   }
   function dropRemote(id) {
     delete lkByRoom[id];
+    inStandby = false; clearStandbyTimers(); // row is gone: ended flow takes over
     if (id === hostLocalId && hostRoom) return; // still publishing from here
     if (id === hostLocalId) hostLocalId = null; // adopted/crashed row is gone
     if (window.Livesify && window.Livesify.removeLocalRoom) {
@@ -2526,24 +2573,27 @@ a{color:var(--main)}
           track.attach(v);
           if (v) v.hidden = false;
           if (p) p.hidden = true;
+          exitStandby(viewingId); // host is back (or first frames arrived)
           updateMirror();
         }
         if (track.kind === LK.Track.Kind.Audio) track.attach();
       });
       viewerRoom.on(LK.RoomEvent.ParticipantDisconnected, () => {
-        // Publisher truly gone (closed tab, killed app, lost signal):
-        // freeze this view in the ended state right away.
+        // No clean End Live (back button, killed app, lost signal): give the
+        // host 60s to come back — viewers see "Standby…", then auto-end.
+        try { if (viewingId) enterStandby(viewingId); } catch (e) {}
+      });
+      viewerRoom.on(LK.RoomEvent.TrackMuted, (pub) => {
+        // Camera paused by the OS (backgrounded tab): same standby grace.
         try {
-          let videoLeft = false;
-          viewerRoom.remoteParticipants.forEach(p => {
-            p.videoTrackPublications.forEach(pub => { if (pub.track) videoLeft = true; });
-          });
-          if (!videoLeft && viewingId) {
-            const id = viewingId;
-            detachViewer();
-            document.dispatchEvent(new CustomEvent("livefans:room-ended", { detail: { roomId: id } }));
-          }
+          if (pub && pub.kind === LK.Track.Kind.Video && viewingId) enterStandby(viewingId);
         } catch (e) {}
+      });
+      viewerRoom.on(LK.RoomEvent.TrackUnmuted, () => {
+        try { if (viewingId) exitStandby(viewingId); } catch (e) {}
+      });
+      viewerRoom.on(LK.RoomEvent.ParticipantConnected, () => {
+        try { if (viewingId) exitStandby(viewingId); } catch (e) {}
       });
       await viewerRoom.connect(c.livekitUrl, token);
     } catch (e) {
@@ -2556,6 +2606,38 @@ a{color:var(--main)}
     viewerRoom = null;
     viewingId = null;
     resetPlayer();
+    inStandby = false; clearStandbyTimers();
+  }
+
+  // ---------- Viewer standby (host stepped away / backgrounded) ----------
+  // Host pressed back without End Live: the camera may mute or the publish
+  // may drop with no clean goodbye. Viewers see "Standby…" and the room
+  // auto-ends if nothing returns within 60s.
+  const STANDBY_MS = 60000;
+  let inStandby = false, standbyTimer = null;
+  function clearStandbyTimers() {
+    try { if (standbyTimer) clearTimeout(standbyTimer); } catch (e) {}
+    standbyTimer = null;
+  }
+  function enterStandby(id) {
+    if (!id || viewingId !== id || inStandby) return;
+    inStandby = true;
+    document.dispatchEvent(new CustomEvent("livefans:room-standby",
+      { detail: { roomId: id, until: Date.now() + STANDBY_MS } }));
+    standbyTimer = setTimeout(() => {
+      standbyTimer = null;
+      if (!inStandby || viewingId !== id) return;
+      inStandby = false;
+      detachViewer();
+      dropRemote(id); // removes the card + fires the normal "Live ended" flow
+    }, STANDBY_MS);
+  }
+  function exitStandby(id) {
+    if (!inStandby) { clearStandbyTimers(); return; }
+    clearStandbyTimers();
+    inStandby = false;
+    if (id && viewingId === id)
+      document.dispatchEvent(new CustomEvent("livefans:room-resumed", { detail: { roomId: id } }));
   }
 
   // ---------- Boot ----------
