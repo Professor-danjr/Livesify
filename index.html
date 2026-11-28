@@ -495,20 +495,34 @@ a{color:var(--main)}
       h._unlocked = true; toast("VIP unlocked — welcome!");
     }
     currentRoom = h;
+    const mine = !!h.owner; // this device is hosting this room
     $("#roomCover").style.background = h.grad;
     $("#roomAvatar").textContent = h.name[0];
-    $("#roomName").textContent = h.flag + " " + h.name;
+    $("#roomName").textContent = h.flag + " " + h.name + (mine ? " (HOST)" : "");
     $("#roomMeta").textContent = h.tag + (h.viewers > 0 ? " · 👁 " + h.viewers + " watching" : " · live now");
     const fb = $("#followBtn");
-    fb.textContent = follows.includes(h.id) ? "✓ Following" : "+ Follow";
-    fb.classList.toggle("off", follows.includes(h.id));
+    if (mine) {
+      fb.textContent = "• HOSTING"; fb.classList.add("off"); fb.disabled = true;
+    } else {
+      fb.disabled = false;
+      fb.textContent = follows.includes(h.id) ? "✓ Following" : "+ Follow";
+      fb.classList.toggle("off", follows.includes(h.id));
+    }
     const log = $("#chatLog"); log.innerHTML = "";
-    addChat("System", "You are watching " + h.name + ".");
+    addChat("System", mine ? "You are hosting " + h.name + " — viewer chats and gifts appear here." : "You are watching " + h.name + ".");
+    // Fresh room: clear any ended-state from a previous room.
+    const se0 = $("#sendChat"); if (se0) se0.disabled = false;
+    const ci0 = $("#chatInput"); if (ci0) ci0.disabled = false;
+    setEndedBanner(false);
+    const ph0 = $("#roomPlaceholder");
+    if (ph0 && ph0.dataset.orig) { ph0.innerHTML = ph0.dataset.orig; delete ph0.dataset.orig; }
     const gr = $("#giftRow"); gr.innerHTML = "";
     GIFTS.forEach(g => {
       const b = document.createElement("button"); b.className = "gift";
       b.innerHTML = g.name + " <b>" + g.cost + "🪙</b>";
+      b.disabled = mine; // the host can't gift their own room
       b.addEventListener("click", () => {
+        if (mine) { toast("You are hosting — gifts are for viewers"); return; }
         // Revenue path (FIFO lots + split + idempotency). Falls back to plain
         // wallet spend only if the revenue module failed to load.
         if (window.Revenue && window.Revenue.sendGift) {
@@ -657,6 +671,54 @@ a{color:var(--main)}
     renderHot(); renderExplore();
   }
 
+  // "Live ended" banner inside the room overlay (created once, reused).
+  function setEndedBanner(on) {
+    let b = $("#roomEnded");
+    if (on) {
+      if (!b) {
+        b = document.createElement("div");
+        b.id = "roomEnded";
+        b.style.cssText = "text-align:center;padding:.7rem;font-weight:800;color:#ff5d5d";
+        const head = $("#roomOverlay .roomhead");
+        if (head && head.parentNode) head.parentNode.insertBefore(b, head.nextSibling);
+      }
+      b.textContent = "🔴 Live ended";
+      b.hidden = false;
+    } else if (b) b.hidden = true;
+  }
+
+  // Close the overlay only if it is showing this room (used when the host ends).
+  function closeRoomIf(id) {
+    if (currentRoom && currentRoom.id === id) {
+      currentRoom = null;
+      $("#roomOverlay").hidden = true;
+      setEndedBanner(false);
+      document.dispatchEvent(new CustomEvent("livefans:room-close"));
+    }
+  }
+
+  // When a room disappears while someone watches it, freeze it in an ended state.
+  document.addEventListener("livefans:room-ended", (e) => {
+    try {
+      const id = e && e.detail ? e.detail.roomId : null;
+      if (!id || !currentRoom || currentRoom.id !== id) return;
+      $("#roomMeta").textContent = "🔴 Live ended";
+      const gr = $("#giftRow"); if (gr) gr.querySelectorAll("button").forEach(b => { b.disabled = true; });
+      const se = $("#sendChat"); if (se) se.disabled = true;
+      const ci = $("#chatInput"); if (ci) ci.disabled = true;
+      addChat("System", "This live has ended.");
+      setEndedBanner(true);
+      document.dispatchEvent(new CustomEvent("livefans:room-close")); // stop video/audio
+      const ph = $("#roomPlaceholder");
+      if (ph) {
+        if (!ph.dataset.orig) ph.dataset.orig = ph.innerHTML;
+        ph.innerHTML = '<span class="big">🔴</span><br>Live ended';
+        ph.hidden = false;
+      }
+      toast("Live ended");
+    } catch (err) {}
+  });
+
   // ---------- Tabs ----------
   function go(tab) {
     $all(".tabpage").forEach(p => p.classList.remove("on"));
@@ -733,7 +795,8 @@ a{color:var(--main)}
   function openWallet() { renderWallet(); renderPackages(); $("#walletModal").hidden = false; }
 
   window.Livesify = { go: go, openWallet: openWallet, credit: credit, METHODS: METHODS,
-    addLocalRoom: addLocalRoom, removeLocalRoom: removeLocalRoom };
+    addLocalRoom: addLocalRoom, removeLocalRoom: removeLocalRoom,
+    openRoom: openRoom, closeRoomIf: closeRoomIf };
   if (document.readyState !== "loading") boot();
   else document.addEventListener("DOMContentLoaded", boot);
 })();
@@ -1702,6 +1765,8 @@ a{color:var(--main)}
     delete lkByRoom[id];
     if (id !== hostLocalId && window.Livesify && window.Livesify.removeLocalRoom) {
       window.Livesify.removeLocalRoom(id);
+      // Tell the overlay: if someone is watching this room, show "Live ended".
+      document.dispatchEvent(new CustomEvent("livefans:room-ended", { detail: { roomId: id } }));
     }
   }
   // Rows older than this are treated as crashed streams (no heartbeat).
@@ -1832,10 +1897,13 @@ a{color:var(--main)}
       if (window.Livesify && window.Livesify.addLocalRoom) {
         window.Livesify.addLocalRoom({
           id: id, name: title, country: "", flag: "🔴", tag: tag,
-          viewers: 0, premium: false, grad: "linear-gradient(135deg,#111,#f51bd8)", msg: title
+          viewers: 0, premium: false, grad: "linear-gradient(135deg,#111,#f51bd8)", msg: title,
+          owner: true // this device is the host of this room
         });
       }
       await publishRow(id); // let other viewers discover this room
+      // Drop the host straight into the viewer-style room view (as HOST).
+      if (window.Livesify && window.Livesify.openRoom) window.Livesify.openRoom(id);
       if (st) st.textContent = "You are LIVE. Open your room card to watch yourself as a viewer.";
       if (btn) { btn.textContent = "End Live"; btn.disabled = false; }
       say("You are live!");
@@ -1850,6 +1918,7 @@ a{color:var(--main)}
     try { if (hostRoom) hostRoom.disconnect(); } catch (e) {}
     hostRoom = null; hostLkName = null;
     await unpublishRow(hostLocalId); // remove from viewer discovery
+    if (window.Livesify && window.Livesify.closeRoomIf) window.Livesify.closeRoomIf(hostLocalId);
     if (hostLocalId && window.Livesify && window.Livesify.removeLocalRoom) {
       window.Livesify.removeLocalRoom(hostLocalId);
       delete sessionRooms[hostLocalId];
