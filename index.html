@@ -303,7 +303,6 @@ a{color:var(--main)}
         <option>Chat</option><option>Music</option><option>Dance</option><option>Games</option>
       </select>
       <div class="btnrow">
-        <button class="ghostbtn" id="previewBtn" type="button">Enable Camera</button>
         <button class="ghostbtn" id="switchCamBtn" type="button">🔄 Rear camera</button>
         <button class="paybtn" id="startBtn" type="button">Start Live</button>
       </div>
@@ -1921,6 +1920,12 @@ a{color:var(--main)}
     try {
       if (st) st.textContent = "Starting…";
       if (btn) btn.disabled = true;
+      // Auto-enable camera: one tap goes live (preview first, then publish).
+      const pv0 = $("#hostPreview");
+      if (!pv0 || !pv0.srcObject) {
+        if (st) st.textContent = "Enabling camera…";
+        await enableCamera();
+      }
       const LK = await loadLK();
       const c = cfg();
       hostLkName = "live-" + Math.random().toString(36).slice(2, 9);
@@ -2031,11 +2036,12 @@ a{color:var(--main)}
   // ---------- Boot ----------
   function boot() {
     const fab = $("#goLiveFab");
-    if (fab) fab.addEventListener("click", () => { $("#hostModal").hidden = false; });
+    if (fab) fab.addEventListener("click", () => { $("#hostModal").hidden = false; enableCamera(); });
     const ch = $("#closeHost");
     if (ch) ch.addEventListener("click", async () => {
       $("#hostModal").hidden = true;
       if (hostRoom) { /* keep publishing while modal closed */ }
+      else await stopCamera(); // auto camera off when leaving without going live
     });
     const pv = $("#previewBtn");
     if (pv) pv.addEventListener("click", enableCamera);
