@@ -313,8 +313,14 @@ a{color:var(--main)}
         <div class="avatar">G</div>
         <div><div style="font-weight:800" id="mineName">Guest</div><div class="muted" id="mineSub">Login to chat, send gifts & sync profile</div></div>
         <span style="margin-left:auto"></span>
+        <button class="iconbtn" id="nameEditBtn" type="button" hidden>Edit ›</button>
         <button class="iconbtn" id="mineAuthBtn" type="button">Login ›</button>
         <button class="iconbtn" data-goto="wallet" type="button">Wallet ›</button>
+      </div>
+      <div class="rowcard" id="nameEditRow" hidden>
+        <input id="nameEditInput" maxlength="24" placeholder="Username (min 2 chars)" style="flex:1;min-width:0" />
+        <button class="paybtn" id="nameSaveBtn" type="button">Save</button>
+        <button class="ghostbtn" id="nameCancelBtn" type="button">Cancel</button>
       </div>
       <div class="balance"><span style="font-size:1.6rem">🪙</span><span class="n tokBal">100</span><span class="muted">coins</span><span style="flex:1"></span><button class="tokensbtn" data-goto="wallet" type="button">Top Up</button></div>
       <div class="sec-title" style="font-size:.95rem">History</div>
@@ -3581,7 +3587,6 @@ a{color:var(--main)}
   let currentUser = null;   // supabase auth user
   let currentName = "guest";
   let currentRole = "viewer"; // viewer | host | developer (server is the truth)
-  let _askedName = false; // one-time username pickup per page load
   let profileChannel = null;
   function isDeveloper() { return !!currentUser && currentRole === "developer"; }
   function devLabel() {
@@ -3595,20 +3600,40 @@ a{color:var(--main)}
   }
   function refreshAuthUI() {
     const btn = $("#authBtn");
-    const nm = $("#mineName"), sub = $("#mineSub"), mb = $("#mineAuthBtn");
+    const nm = $("#mineName"), sub = $("#mineSub"), mb = $("#mineAuthBtn"), eb = $("#nameEditBtn");
     if (currentUser) {
       if (btn) btn.textContent = "@" + currentName;
       if (nm) nm.textContent = currentName + (isDeveloper() ? " 🛠" : "");
       if (sub) sub.textContent = (isDeveloper() ? "Developer · " : "") + (currentUser.email || "");
       if (mb) mb.textContent = "Logout ›";
+      if (eb) eb.hidden = false; // username edits happen here in the profile only
     } else {
       currentRole = "viewer";
       if (btn) btn.textContent = "Login";
       if (nm) nm.textContent = "Guest";
       if (sub) sub.textContent = "Login to chat, send gifts & sync profile";
       if (mb) mb.textContent = "Login ›";
+      if (eb) eb.hidden = true;
+      const er = $("#nameEditRow"); if (er) er.hidden = true;
     }
     updateAdminRow();
+  }
+  // Username edit (Mine profile only): one-time set at signup, changed here.
+  async function saveUsername() {
+    const inp = $("#nameEditInput");
+    const clean = String((inp && inp.value) || "").trim().slice(0, 24);
+    if (clean.length < 2) { say("Username needs at least 2 characters"); return; }
+    if (!currentUser) { say("Login first"); return; }
+    try {
+      const sb = await loadSB();
+      const res = await sb.from("profiles").update({ username: clean }).eq("id", currentUser.id);
+      if (res.error) throw res.error;
+      currentName = clean;
+      try { localStorage.removeItem("livesify_signup_name"); } catch (e) {}
+      refreshAuthUI();
+      const er = $("#nameEditRow"); if (er) er.hidden = true;
+      say("Username updated");
+    } catch (e) { say("Save failed: " + ((e && e.message) || e)); }
   }
   async function ensureProfile(sb, user, preferred) {
     // Username typed at signup survives email confirmation: it is stashed in
@@ -3629,27 +3654,14 @@ a{color:var(--main)}
       } else {
         currentName = res.data.username || fallback;
         currentRole = res.data.role || "viewer";
-        // One-time fix: profile was auto-created from the email prefix
-        // (confirm-first signup); replace it with the typed username.
+        // Username is set ONCE (typed at signup) and can only be changed
+        // in the profile (Mine tab) — never auto-asked on refresh.
         if (stored && stored !== currentName) {
           try {
             const up = await sb.from("profiles").update({ username: stored }).eq("id", user.id);
             if (!up.error) currentName = stored;
           } catch (e) {}
           try { localStorage.removeItem("livesify_signup_name"); } catch (e) {}
-        } else if (!stored && !_askedName && user.email &&
-                   currentName === String(user.email.split("@")[0]).slice(0, 24)) {
-          // Legacy account: profile already saved the email prefix before this
-          // fix existed — ask once what username they actually want.
-          _askedName = true;
-          try {
-            const pick = prompt("Choose your username:", currentName);
-            const clean = String(pick || "").trim().slice(0, 24);
-            if (clean && clean !== currentName) {
-              const up2 = await sb.from("profiles").update({ username: clean }).eq("id", user.id);
-              if (!up2.error) currentName = clean;
-            }
-          } catch (e) {}
         }
         refreshAuthUI();
         return;
@@ -4162,6 +4174,20 @@ a{color:var(--main)}
     if (ab) ab.addEventListener("click", authPrimary);
     const mab = $("#mineAuthBtn");
     if (mab) mab.addEventListener("click", mineAuth);
+    // Username edit (profile only).
+    const neb = $("#nameEditBtn");
+    if (neb) neb.addEventListener("click", () => {
+      if (!currentUser) { openLogin(); return; }
+      const er = $("#nameEditRow");
+      const inp = $("#nameEditInput");
+      if (inp) inp.value = currentName || "";
+      if (er) er.hidden = false;
+      if (inp) inp.focus();
+    });
+    const ncb = $("#nameCancelBtn");
+    if (ncb) ncb.addEventListener("click", () => { const er = $("#nameEditRow"); if (er) er.hidden = true; });
+    const nsb = $("#nameSaveBtn");
+    if (nsb) nsb.addEventListener("click", saveUsername);
     const ac = $("#authClose");
     if (ac) ac.addEventListener("click", () => { $("#authModal").hidden = true; });
     const ag = $("#authGo");
