@@ -1925,7 +1925,13 @@ a{color:var(--main)}
   async function enableCamera() {
     const st = $("#hostStatus");
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: camFacing } }, audio: true });
+      // Modest 720p/30fps: starts faster and encodes with less delay than
+      // the phone's default (often 4K) resolution.
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 },
+                 frameRate: { ideal: 30 }, facingMode: { ideal: camFacing } },
+        audio: true
+      });
       const v = $("#hostPreview");
       v.srcObject = stream;
       try { await v.play(); } catch (e) {}
@@ -1949,7 +1955,11 @@ a{color:var(--main)}
     camFacing = camFacing === "user" ? "environment" : "user";
     const st = $("#hostStatus");
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: camFacing } }, audio: false });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 },
+                 frameRate: { ideal: 30 }, facingMode: { ideal: camFacing } },
+        audio: false
+      });
       const newV = stream.getVideoTracks()[0];
       if (!newV) throw new Error("none");
       const pv = $("#hostPreview");
@@ -2442,6 +2452,21 @@ a{color:var(--main)}
   async function attachViewer(roomId) {
     resetPlayer();
     viewingId = roomId;
+    // Owner watches the LOCAL preview stream: zero network round-trip delay.
+    // (Everyone else still subscribes to the published stream below.)
+    if (roomId === hostLocalId) {
+      const pv = $("#hostPreview");
+      if (pv && pv.srcObject) {
+        const v = $("#roomVideo"), p = $("#roomPlaceholder");
+        try {
+          v.srcObject = pv.srcObject;
+          await v.play();
+          v.hidden = false; if (p) p.hidden = true;
+          updateMirror();
+          return;
+        } catch (e) { /* fall through to network subscribe */ }
+      }
+    }
     const lkName = sessionRooms[roomId] || lkByRoom[roomId];
     if (!lkName || !backendReady()) return; // unknown room id
     try {
