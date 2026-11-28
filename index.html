@@ -407,6 +407,10 @@ a{color:var(--main)}
         <button class="paybtn" id="guestApproveBtn" type="button" style="padding:.4rem .7rem">Approve</button>
         <button class="ghostbtn" id="guestDeclineBtn" type="button" style="padding:.4rem .7rem">Decline</button>
       </div>
+      <div id="demoBanner" hidden style="position:absolute;left:.7rem;right:.7rem;bottom:9.5rem;z-index:11;background:rgba(0,0,0,.88);border:1px solid var(--main);border-radius:12px;padding:.6rem .7rem;display:flex;gap:.5rem;align-items:center;backdrop-filter:blur(6px)">
+        <span id="demoBannerText" style="flex:1;min-width:0;font-size:.82rem;font-weight:700">🧪 Demo mode update</span>
+        <button class="ghostbtn" id="demoBannerOk" type="button" style="padding:.4rem .7rem">Got it</button>
+      </div>
       <div class="room-actions">
         <input id="chatInput" placeholder="Say hello…" maxlength="120" />
         <button class="tokensbtn" id="sendChat" type="button">Send</button>
@@ -718,6 +722,52 @@ a{color:var(--main)}
   }
 
   // ---------- Room ----------
+  // 🧪 Demo toggle box (viewer view, developer only). Reads live state from
+  // the revenue module; paints ON/OFF + remaining. Toggle notifies the host
+  // instantly (LiveKit data → pop-up) plus a chat notice (reliable record).
+  function demoToggleState() {
+    try {
+      if (!(window.Livesify && window.Livesify.isDeveloper && window.Livesify.isDeveloper())) return null;
+      if (!(window.Revenue && window.Revenue.demo)) return null;
+      return window.Revenue.demo();
+    } catch (e) { return null; }
+  }
+  function paintDemoToggleBox() {
+    const box = $("#demoGiftBox"); if (!box) return;
+    const dm = demoToggleState(); if (!dm) { box.remove(); return; }
+    box.innerHTML = dm.on
+      ? "🧪 <b>Demo ON — 🧪" + dm.remaining + " left.</b> <span class='muted'>Test gifts, NOT counted.</span><br><button class='ghostbtn' id='demoToggleBtn' type='button' style='margin-top:.4rem'>Turn OFF</button>"
+      : "🧪 <b>Demo OFF.</b> <span class='muted'>Gifts are real &amp; counted.</span><br><button class='paybtn' id='demoToggleBtn' type='button' style='margin-top:.4rem'>Turn ON demo (🧪1500)</button>";
+    const btn = $("#demoToggleBtn");
+    if (btn) btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const cur = demoToggleState(); if (!cur) return;
+      const nextOn = !cur.on;
+      if (nextOn) {
+        const r = window.Revenue.setDemo(true);
+        if (!r.ok) { toast("Demo failed: " + r.error); return; }
+        toast("Demo ON — 🧪1500. Host is being notified…");
+      } else {
+        if (!confirm("Turn demo OFF? Every demo gift you sent disappears from hosts.")) return;
+        const r = window.Revenue.setDemo(false);
+        if (!r.ok) { toast("Demo failed: " + r.error); return; }
+        toast("Demo OFF — removed " + r.reversed + " demo gift(s). Host is being notified…");
+      }
+      try { if (window.Livesify && window.Livesify.publishDemoToggle) await window.Livesify.publishDemoToggle(nextOn); } catch (e) {}
+      try { if (window.Livesify && window.Livesify.announceDemoToggle) window.Livesify.announceDemoToggle(nextOn); } catch (e) {}
+      paintDemoToggleBox();
+    });
+  }
+  function renderDemoToggleBox(gr, mine) {
+    if (!gr || mine) return;
+    if (!demoToggleState()) return; // not developer, or revenue module missing
+    const box = document.createElement("div");
+    box.id = "demoGiftBox";
+    box.className = "addrbox";
+    box.style.flex = "1 1 100%";
+    gr.appendChild(box);
+    paintDemoToggleBox();
+  }
   function openRoom(id) {
     if (window.Livesify && window.Livesify.requireAuth && window.Livesify.requireAuth()) return;
     const h = HOSTS.find(x => x.id === id); if (!h) return;
@@ -772,22 +822,14 @@ a{color:var(--main)}
     hideInvite();
     setEndedBanner(false);
     setStandby(false);
+    const dbn0 = $("#demoBanner"); if (dbn0) dbn0.hidden = true;
     const ph0 = $("#roomPlaceholder");
     if (ph0 && ph0.dataset.orig) { ph0.innerHTML = ph0.dataset.orig; delete ph0.dataset.orig; }
     const gr = $("#giftRow"); gr.innerHTML = "";
-    // 🧪 Demo mode (developer only): gifts cost demo coins and are NOT counted.
-    let demoNote = null;
-    try {
-      const dev = !!(window.Livesify && window.Livesify.isDeveloper && window.Livesify.isDeveloper());
-      const dm = window.Revenue && window.Revenue.demo ? window.Revenue.demo() : null;
-      if (dev && dm && dm.on && !mine) {
-        demoNote = document.createElement("div");
-        demoNote.id = "demoGiftNote";
-        demoNote.className = "addrbox";
-        demoNote.innerHTML = "🧪 <b>Demo mode ON — 🧪" + dm.remaining + " demo left.</b> Your gifts are free test coins: the host gets ₱0, and they vanish if you turn demo OFF.";
-        gr.appendChild(demoNote);
-      }
-    } catch (e) {}
+    // 🧪 Demo toggle lives in the viewer view (developer only): one tap
+    // ON/OFF. The host instantly gets a pop-up + chat notice; gifts sent
+    // while ON are free test coins and are NEVER counted.
+    try { renderDemoToggleBox(gr, mine); } catch (e) {}
     GIFTS.forEach(g => {
       const b = document.createElement("button"); b.className = "gift";
       b.innerHTML = g.name + " <b>" + g.cost + "🪙</b>";
@@ -807,11 +849,7 @@ a{color:var(--main)}
           if (r.demo) {
             addChat("You", "sent 🧪 Demo " + g.name + " to " + h.name + " (demo — hindi counted sa earnings)");
             toast("Sent 🧪 Demo " + g.name + " (not counted)");
-            try {
-              const dm2 = window.Revenue.demo();
-              const dn = $("#demoGiftNote");
-              if (dn) dn.innerHTML = "🧪 <b>Demo mode ON — 🧪" + dm2.remaining + " demo left.</b> Your gifts are free test coins: the host gets ₱0, and they vanish if you turn demo OFF.";
-            } catch (e) {}
+            try { paintDemoToggleBox(); } catch (e) {}
             updateRail(h.id);
             return; // demo gifts skip server gift_logs + wallet mirror (worth ₱0)
           }
@@ -1359,6 +1397,29 @@ a{color:var(--main)}
         b.hidden = false;
       } catch (err) {}
     });
+    // 🧪 Demo toggle pop-up: the developer flipped demo mode in a room.
+    // Host view → prominent banner + chat line. Viewer view → toast + chat.
+    document.addEventListener("livefans:demo-toggle", (e) => {
+      try {
+        const d = e && e.detail ? e.detail : {};
+        const on = !!d.on;
+        const by = String(d.by || "Developer").slice(0, 24);
+        const msg = on
+          ? "🧪 " + by + " turned ON demo coins for testing & maintenance — test gifts are NOT counted."
+          : "🧪 " + by + " turned demo coins OFF — gifts count normally again.";
+        if (currentRoom && currentRoom.owner) {
+          const overlayOpen = !($("#roomOverlay") && $("#roomOverlay").hidden);
+          if (overlayOpen) {
+            const bt = $("#demoBannerText"); if (bt) bt.textContent = msg;
+            const bn = $("#demoBanner"); if (bn) bn.hidden = false;
+          }
+        }
+        toast(msg);
+        addChat("System", msg);
+      } catch (err) {}
+    });
+    const dbo = $("#demoBannerOk");
+    if (dbo) dbo.addEventListener("click", () => { const bn = $("#demoBanner"); if (bn) bn.hidden = true; });
     // I was chat-muted / unmuted by the host: freeze or free the input.
     document.addEventListener("livefans:chat-muted", () => {
       try {
@@ -3016,6 +3077,21 @@ a{color:var(--main)}
     } catch (e) {}
   }
 
+  // Notify the watched room (if any) about a demo flip: instant LiveKit
+  // pop-up on the host side + chat record. Both calls no-op when the
+  // developer isn't watching a room, so Settings toggles are safe too.
+  function notifyDemoToggle(on) {
+    try {
+      if (window.Livesify && window.Livesify.publishDemoToggle) {
+        var p = window.Livesify.publishDemoToggle(on);
+        if (p && p.catch) p.catch(function () {});
+      }
+    } catch (e) {}
+    try {
+      if (window.Livesify && window.Livesify.announceDemoToggle) window.Livesify.announceDemoToggle(on);
+    } catch (e) {}
+  }
+
   function bindGlobal() {
     document.addEventListener("click", function (e) {
       var t = e.target;
@@ -3126,12 +3202,14 @@ a{color:var(--main)}
       if (dmBtn === "on") {
         var don = api.setDemo(true);
         toast(don.ok ? "Demo ON — 🧪1500 granted. Your gifts are now demo (not counted)" : "Demo failed: " + don.error);
+        if (don.ok) notifyDemoToggle(true);
         renderAdmin(); return;
       }
       if (dmBtn === "off") {
         if (!confirm("Turn demo OFF? Every demo gift you sent will disappear from hosts immediately.")) return;
         var doff = api.setDemo(false);
         toast(doff.ok ? ("Demo OFF — removed " + doff.reversed + " demo gift(s) from hosts") : "Demo failed: " + doff.error);
+        if (doff.ok) notifyDemoToggle(false);
         renderAdmin(); return;
       }
       if (t.id === "csvBtn") { var bb = rangeBounds("admin"); api.exportCSV(bb.from, bb.to); return; }
@@ -3801,13 +3879,31 @@ a{color:var(--main)}
       }
       return;
     }
+    // 🧪 Developer flipped demo mode in this room: viewers get a toast
+    // (the elive layer decides banner vs toast from the same event).
+    if (msg.t === "demo_toggle") {
+      try {
+        document.dispatchEvent(new CustomEvent("livefans:demo-toggle",
+          { detail: { on: !!msg.on, by: String(msg.by || "Developer").slice(0, 24) } }));
+      } catch (e) {}
+      return;
+    }
   }
   // Host side: listen for guest requests on the publishing connection.
   // Invited viewers (host picked them) are auto-approved, no banner.
+  // 🧪 Demo toggles from the developer arrive here too → host pop-up.
   function onHostData(payload, participant) {
     try {
       const msg = JSON.parse(new TextDecoder().decode(payload));
-      if (!msg || msg.t !== "guest_req") return;
+      if (!msg || !msg.t) return;
+      if (msg.t === "demo_toggle") {
+        try {
+          document.dispatchEvent(new CustomEvent("livefans:demo-toggle",
+            { detail: { on: !!msg.on, by: String(msg.by || "Developer").slice(0, 24) } }));
+        } catch (e) {}
+        return;
+      }
+      if (msg.t !== "guest_req") return;
       const ident = String((participant && participant.identity) || msg.id || "");
       if (!ident) return;
       const nm = String(msg.name || "Guest").slice(0, 24);
@@ -4506,6 +4602,25 @@ a{color:var(--main)}
     })();
     return true;
   }
+  // 🧪 Demo toggle signal (developer → host pop-up + chat record).
+  // Instant path: LiveKit data on the viewing connection (best-effort —
+  // silently skipped when not watching anything).
+  async function publishDemoToggle(on) {
+    try {
+      if (!viewerRoom || !viewingId) return false;
+      await publishJson(viewerRoom, { t: "demo_toggle", on: !!on, by: currentName || "Developer" });
+      return true;
+    } catch (e) { return false; }
+  }
+  // Reliable path: the same announcement as a room chat message, so the host
+  // (and the record) gets it even if the data publish above failed.
+  function announceDemoToggle(on) {
+    try {
+      return sendRoomMessage(on
+        ? "🧪 Developer turned ON demo coins for testing & maintenance — test gifts are NOT counted."
+        : "🧪 Developer turned demo coins OFF — gifts count normally again.");
+    } catch (e) { return false; }
+  }
   function logGift(roomId, giftId, cost) {
     if (!backendReady() || !currentUser || !roomId) return;
     (async () => {
@@ -4767,6 +4882,8 @@ a{color:var(--main)}
     if (window.Livesify) {
       window.Livesify.sendRoomMessage = sendRoomMessage;
       window.Livesify.logGift = logGift;
+      window.Livesify.publishDemoToggle = publishDemoToggle;
+      window.Livesify.announceDemoToggle = announceDemoToggle;
       window.Livesify.openLogin = openLogin;
       window.Livesify.requireAuth = requireAuth;
       window.Livesify.isDeveloper = isDeveloper;
