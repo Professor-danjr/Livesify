@@ -178,6 +178,7 @@ a{color:var(--main)}
     <div class="logo"><span class="logo-dot">S</span> Livesify</div>
     <span class="sp"></span>
     <button class="iconbtn" id="searchBtn" type="button">🔍</button>
+    <button class="ghostbtn" id="authBtn" type="button">Login</button>
     <button class="tokensbtn" data-goto="wallet" type="button">🪙 <span class="tokBal">100</span> Get Coins</button>
   </div>
 
@@ -219,8 +220,9 @@ a{color:var(--main)}
       <div class="sec-title">👤 Mine</div>
       <div class="rowcard">
         <div class="avatar">G</div>
-        <div><div style="font-weight:800">Guest</div><div class="muted">Sign in coming soon — profile syncs across devices</div></div>
+        <div><div style="font-weight:800" id="mineName">Guest</div><div class="muted" id="mineSub">Login to chat, send gifts & sync profile</div></div>
         <span style="margin-left:auto"></span>
+        <button class="iconbtn" id="mineAuthBtn" type="button">Login ›</button>
         <button class="iconbtn" data-goto="wallet" type="button">Wallet ›</button>
       </div>
       <div class="balance"><span style="font-size:1.6rem">🪙</span><span class="n tokBal">100</span><span class="muted">coins</span><span style="flex:1"></span><button class="tokensbtn" data-goto="wallet" type="button">Top Up</button></div>
@@ -229,6 +231,7 @@ a{color:var(--main)}
       <div class="sec-title" style="font-size:.95rem;margin-top:1rem">More</div>
       <div class="list">
         <div class="rowcard">🎒 Backpack <span class="muted">· gifts & effects</span></div>
+        <div class="rowcard">🔒 Biometric lock <span class="muted">· fingerprint / face</span><span style="margin-left:auto"></span><button class="iconbtn" id="bioBtn" type="button">Set up ›</button></div>
         <div class="rowcard" id="earnOpen" style="cursor:pointer">💰 Host Earnings <span class="muted">· payouts & history</span></div>
         <div class="rowcard" id="adminOpen" style="cursor:pointer">📊 Revenue Center <span class="muted">· admin: orders, payouts, split</span></div>
         <div class="rowcard">🏆 Rank <span class="muted">· charm / contribution</span></div>
@@ -268,6 +271,33 @@ a{color:var(--main)}
       <div class="chatbar">
         <input id="chatInput" placeholder="Say hello…" maxlength="120" />
         <button class="tokensbtn" id="sendChat" type="button">Send</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Login / signup -->
+  <div class="modal" id="authModal" hidden>
+    <div class="mbox">
+      <div style="display:flex;align-items:center"><h2>🔐 <span id="authTitle">Login</span></h2><span style="flex:1"></span><button class="iconbtn" id="authClose" type="button">✕</button></div>
+      <div class="muted" id="authErr" style="color:#ff5d5d;min-height:1.2em"></div>
+      <input id="authName" placeholder="Username (new accounts)" maxlength="24" />
+      <input id="authEmail" type="email" placeholder="Email" autocomplete="email" />
+      <input id="authPass" type="password" placeholder="Password (min 6 chars)" autocomplete="current-password" />
+      <div class="btnrow">
+        <button class="paybtn" id="authGo" type="button">Login</button>
+        <button class="ghostbtn" id="authToggle" type="button">Create account</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Biometric device lock -->
+  <div class="modal" id="bioLock" hidden>
+    <div class="mbox" style="text-align:center">
+      <div style="font-size:2.4rem">🔒</div>
+      <h2>Livesify is locked</h2>
+      <div class="muted">Unlock with your fingerprint / face</div>
+      <div class="btnrow" style="justify-content:center;margin-top:1rem">
+        <button class="paybtn" id="bioUnlockBtn" type="button">Unlock</button>
       </div>
     </div>
   </div>
@@ -537,10 +567,12 @@ a{color:var(--main)}
           }
           addChat("You", "sent " + g.name + " to " + h.name + " 🎉");
           toast("Sent " + g.name);
+          if (window.Livesify && window.Livesify.logGift) window.Livesify.logGift(h.id, g.id || g.name, g.cost);
           return;
         }
         if (!spend(g.cost, "Gift " + g.name + " to " + h.name)) return;
         addChat("You", "sent " + g.name + " to " + h.name + " 🎉");
+        if (window.Livesify && window.Livesify.logGift) window.Livesify.logGift(h.id, g.id || g.name, g.cost);
         toast("Sent " + g.name);
       });
       gr.appendChild(b);
@@ -705,6 +737,8 @@ a{color:var(--main)}
     try {
       const id = e && e.detail ? e.detail.roomId : null;
       if (!id || !currentRoom || currentRoom.id !== id) return;
+      if (currentRoom._endedShown) return; // duplicate event (realtime + poll)
+      currentRoom._endedShown = true;
       $("#roomMeta").textContent = "🔴 Live ended";
       const gr = $("#giftRow"); if (gr) gr.querySelectorAll("button").forEach(b => { b.disabled = true; });
       const se = $("#sendChat"); if (se) se.disabled = true;
@@ -719,6 +753,25 @@ a{color:var(--main)}
         ph.hidden = false;
       }
       toast("Live ended");
+      // 3-second countdown, then auto-return to homepage.
+      let n = 3;
+      const tick = () => {
+        try {
+          if (!currentRoom || currentRoom.id !== id) return; // user left already
+          const bb = $("#roomEnded");
+          if (bb) { bb.hidden = false; bb.textContent = "🔴 Live ended — returning in " + n + "…"; }
+          if (n <= 0) {
+            $("#roomOverlay").hidden = true;
+            currentRoom = null;
+            setEndedBanner(false);
+            if (window.Livesify && window.Livesify.go) window.Livesify.go("hot");
+            return;
+          }
+          n--;
+          setTimeout(tick, 1000);
+        } catch (err2) {}
+      };
+      setTimeout(tick, 600);
     } catch (err) {}
   });
 
@@ -763,8 +816,12 @@ a{color:var(--main)}
     });
     const send = $("#sendChat"); if (send) send.addEventListener("click", () => {
       const inp = $("#chatInput"); const v = (inp.value || "").trim(); if (!v) return;
+      // Real shared chat when logged in (Supabase); otherwise local echo.
+      if (window.Livesify && window.Livesify.sendRoomMessage && window.Livesify.sendRoomMessage(v)) { inp.value = ""; return; }
       addChat("You", v); inp.value = "";
     });
+    const ciS = $("#chatInput");
+    if (ciS) ciS.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); const s2 = $("#sendChat"); if (s2) s2.click(); } });
     const mb = $("#matchBtn"); if (mb) mb.addEventListener("click", () => {
       const live = HOSTS.filter(h => h.isLive !== false);
       if (!live.length) { toast("No hosts are live right now"); return; }
@@ -803,7 +860,7 @@ a{color:var(--main)}
 
   window.Livesify = { go: go, openWallet: openWallet, credit: credit, METHODS: METHODS,
     addLocalRoom: addLocalRoom, removeLocalRoom: removeLocalRoom,
-    openRoom: openRoom, closeRoomIf: closeRoomIf };
+    openRoom: openRoom, closeRoomIf: closeRoomIf, addChat: addChat };
   if (document.readyState !== "loading") boot();
   else document.addEventListener("DOMContentLoaded", boot);
 })();
@@ -1988,6 +2045,237 @@ a{color:var(--main)}
     $("#hostModal").hidden = false; // back to the panel
   }
 
+  // ---------- Auth + account ----------
+  let currentUser = null;   // supabase auth user
+  let currentName = "guest";
+  function refreshAuthUI() {
+    const btn = $("#authBtn");
+    const nm = $("#mineName"), sub = $("#mineSub"), mb = $("#mineAuthBtn");
+    if (currentUser) {
+      if (btn) btn.textContent = "@" + currentName;
+      if (nm) nm.textContent = currentName;
+      if (sub) sub.textContent = currentUser.email || "";
+      if (mb) mb.textContent = "Logout ›";
+    } else {
+      if (btn) btn.textContent = "Login";
+      if (nm) nm.textContent = "Guest";
+      if (sub) sub.textContent = "Login to chat, send gifts & sync profile";
+      if (mb) mb.textContent = "Login ›";
+    }
+  }
+  async function ensureProfile(sb, user, preferred) {
+    const fallback = String(preferred || (user.email || "user").split("@")[0]).slice(0, 24) || "user";
+    try {
+      const res = await sb.from("profiles").select("username").eq("id", user.id).maybeSingle();
+      if (res.error || !res.data) {
+        const ins = await sb.from("profiles").insert({ id: user.id, username: fallback });
+        if (!ins.error) { currentName = fallback; return; }
+      } else if (res.data.username) { currentName = res.data.username; return; }
+    } catch (e) {}
+    if (currentName === "guest") currentName = fallback;
+  }
+  async function initAuth() {
+    try {
+      const sb = await loadSB();
+      const sess = await sb.auth.getSession();
+      const u = sess && sess.data && sess.data.session && sess.data.session.user;
+      currentUser = u || null;
+      if (currentUser) await ensureProfile(sb, currentUser);
+      refreshAuthUI();
+      sb.auth.onAuthStateChange(async (ev, session) => {
+        currentUser = (session && session.user) || null;
+        if (currentUser) { try { await ensureProfile(await loadSB(), currentUser); } catch (e) {} }
+        refreshAuthUI();
+      });
+    } catch (e) {}
+  }
+  let authMode = "login";
+  function setAuthMode(mode) {
+    authMode = mode;
+    const t = $("#authTitle"); if (t) t.textContent = mode === "login" ? "Login" : "Create account";
+    const g = $("#authGo"); if (g) g.textContent = mode === "login" ? "Login" : "Sign up";
+    const tg = $("#authToggle"); if (tg) tg.textContent = mode === "login" ? "Create account" : "Have an account? Login";
+    const nm = $("#authName"); if (nm) nm.style.display = mode === "login" ? "none" : "";
+    const er = $("#authErr"); if (er) er.textContent = "";
+  }
+  function openLogin() {
+    if (!backendReady()) { say("Connect backend first"); return; }
+    const m = $("#authModal"); if (!m) return;
+    m.hidden = false; setAuthMode(authMode);
+  }
+  async function submitAuth() {
+    const er = $("#authErr");
+    const email = (($("#authEmail") || {}).value || "").trim();
+    const pass = ($("#authPass") || {}).value || "";
+    const name = (($("#authName") || {}).value || "").trim().slice(0, 24);
+    if (er) er.textContent = "";
+    if (!email || pass.length < 6) { if (er) er.textContent = "Enter email + password (min 6)."; return; }
+    if (authMode === "signup" && !name) { if (er) er.textContent = "Pick a username."; return; }
+    const go = $("#authGo"); if (go) go.disabled = true;
+    try {
+      const sb = await loadSB();
+      let res;
+      if (authMode === "signup") res = await sb.auth.signUp({ email: email, password: pass });
+      else res = await sb.auth.signInWithPassword({ email: email, password: pass });
+      if (res.error) throw res.error;
+      const user = res.data && (res.data.user || (res.data.session && res.data.session.user));
+      if (authMode === "signup" && user) await ensureProfile(sb, user, name);
+      if (user && !(res.data && res.data.session)) {
+        if (er) er.textContent = "Account created — check your email to confirm, then login.";
+        return;
+      }
+      $("#authModal").hidden = true;
+    } catch (e) {
+      const msg = (e && e.message) || String(e);
+      if (er) er.textContent = /disabled|not enabled|Email logins/i.test(msg)
+        ? "Email login is OFF — enable it in Supabase → Authentication → Providers → Email."
+        : ("Failed: " + msg);
+    } finally { if (go) go.disabled = false; }
+  }
+  async function authPrimary() {
+    if (!backendReady()) { say("Connect backend first"); return; }
+    if (currentUser) { if (window.Livesify && window.Livesify.go) window.Livesify.go("mine"); return; }
+    openLogin();
+  }
+  async function mineAuth() {
+    if (!backendReady()) { say("Connect backend first"); return; }
+    if (currentUser) {
+      try { await (await loadSB()).auth.signOut(); } catch (e) {}
+      currentUser = null; currentName = "guest"; refreshAuthUI();
+    } else openLogin();
+  }
+
+  // ---------- Biometric device lock (WebAuthn platform authenticator) ----------
+  // Convenience gate on THIS device (fingerprint / face / PIN — whatever the
+  // phone uses). Real account security stays email+password on the server.
+  const BIO_KEY = "livesify_bio_cred";
+  function bioSupported() { return !!(window.PublicKeyCredential && navigator.credentials); }
+  function bioEnrolled() { try { return !!localStorage.getItem(BIO_KEY); } catch (e) { return false; } }
+  function b64urlToBytes(s) {
+    s = String(s).replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    const b = atob(s); const u = new Uint8Array(b.length);
+    for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+    return u;
+  }
+  function bytesToB64url(u) {
+    let s = ""; u.forEach(x => { s += String.fromCharCode(x); });
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function refreshBioBtn() {
+    const b = $("#bioBtn");
+    if (b) b.textContent = bioEnrolled() ? "ON ›" : "Set up ›";
+  }
+  async function bioEnroll() {
+    if (!bioSupported()) { say("Biometrics not available on this device/browser"); return; }
+    try {
+      let uv = true;
+      try {
+        if (window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) {
+          uv = await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+        }
+      } catch (e) {}
+      if (!uv) { say("No fingerprint/face set up on this device"); return; }
+      say("Follow the prompt: use fingerprint / face");
+      const chal = new Uint8Array(32); crypto.getRandomValues(chal);
+      const uid = new TextEncoder().encode(
+        String((currentUser && currentUser.id) || ("guest-" + Math.random().toString(36).slice(2))).slice(0, 64));
+      const cred = await navigator.credentials.create({ publicKey: {
+        challenge: chal, rp: { name: "Livesify", id: location.hostname },
+        user: { id: uid, name: (currentUser && currentUser.email) || "livesify-user",
+                displayName: currentName || "Livesify user" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+        authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required" },
+        timeout: 60000, attestation: "none"
+      }});
+      if (!cred) throw new Error("cancelled");
+      try { localStorage.setItem(BIO_KEY, bytesToB64url(new Uint8Array(cred.rawId))); } catch (e) {}
+      refreshBioBtn(); say("Biometric lock ON");
+    } catch (e) { say("Biometric setup cancelled/failed"); }
+  }
+  async function bioUnlock() {
+    try {
+      let stored = null;
+      try { stored = localStorage.getItem(BIO_KEY); } catch (e) {}
+      if (!stored) return false;
+      const chal = new Uint8Array(32); crypto.getRandomValues(chal);
+      const assertion = await navigator.credentials.get({ publicKey: {
+        challenge: chal, rpId: location.hostname,
+        allowCredentials: [{ type: "public-key", id: b64urlToBytes(stored) }],
+        userVerification: "required", timeout: 60000
+      }});
+      return !!assertion;
+    } catch (e) { return false; }
+  }
+
+  // ---------- Shared room chat (Supabase room_messages) ----------
+  let chatRoomId = null, chatChannel = null;
+  const recentOwn = [];
+  function chatKey(u, b) { return u + "|" + b; }
+  function addChatLine(user, body) {
+    if (window.Livesify && window.Livesify.addChat) window.Livesify.addChat(user, body);
+  }
+  async function openChatRoom(id) {
+    await closeChatRoom();
+    if (!id || !backendReady()) return;
+    chatRoomId = id;
+    try {
+      const sb = await loadSB();
+      const res = await sb.from("room_messages").select("username,body")
+        .eq("room_id", id).order("created_at", { ascending: false }).limit(50);
+      if (!res.error && res.data) res.data.reverse().forEach(m => addChatLine(m.username || "guest", m.body || ""));
+      chatChannel = sb.channel("chat-" + id)
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_messages", filter: "room_id=eq." + id },
+          (p) => {
+            try {
+              const m = p.new || {};
+              const k = chatKey(m.user_id || "?", m.body || "");
+              const now = Date.now();
+              for (let i = recentOwn.length - 1; i >= 0; i--) {
+                if (now - recentOwn[i].t > 8000) recentOwn.splice(i, 1);
+                else if (recentOwn[i].k === k) { recentOwn.splice(i, 1); return; }
+              }
+              addChatLine(m.username || "guest", m.body || "");
+            } catch (e) {}
+          })
+        .subscribe();
+    } catch (e) {}
+  }
+  async function closeChatRoom() {
+    chatRoomId = null;
+    try { if (chatChannel) await (await loadSB()).removeChannel(chatChannel); } catch (e) {}
+    chatChannel = null;
+  }
+  function sendRoomMessage(text) {
+    if (!backendReady()) return false; // local fallback in elive.js
+    if (!currentUser) { openLogin(); say("Login to join the chat"); return true; }
+    if (!chatRoomId) return false;
+    const body = String(text).slice(0, 200);
+    recentOwn.push({ k: chatKey(currentUser.id, body), t: Date.now() });
+    addChatLine(currentName, body); // optimistic (realtime echo skipped via recentOwn)
+    (async () => {
+      try {
+        const sb = await loadSB();
+        const res = await sb.from("room_messages").insert({
+          room_id: chatRoomId, user_id: currentUser.id, username: currentName, body: body
+        });
+        if (res.error) say("Chat failed: " + res.error.message);
+      } catch (e) { say("Chat failed"); }
+    })();
+    return true;
+  }
+  function logGift(roomId, giftId, cost) {
+    if (!backendReady() || !currentUser || !roomId) return;
+    (async () => {
+      try {
+        await (await loadSB()).from("gift_logs").insert({
+          user_id: currentUser.id, room_id: String(roomId),
+          gift_id: String(giftId), cost: Math.max(0, Number(cost) || 0)
+        });
+      } catch (e) { /* history only; local wallet is still the balance truth */ }
+    })();
+  }
+
   // ---------- Viewer ----------
   function resetPlayer() {
     const v = $("#roomVideo"), p = $("#roomPlaceholder");
@@ -2056,14 +2344,48 @@ a{color:var(--main)}
     if (pv) pv.addEventListener("click", enableCamera);
     const swb = $("#switchCamBtn");
     if (swb) swb.addEventListener("click", switchCamera);
+    const ab = $("#authBtn");
+    if (ab) ab.addEventListener("click", authPrimary);
+    const mab = $("#mineAuthBtn");
+    if (mab) mab.addEventListener("click", mineAuth);
+    const ac = $("#authClose");
+    if (ac) ac.addEventListener("click", () => { $("#authModal").hidden = true; });
+    const ag = $("#authGo");
+    if (ag) ag.addEventListener("click", submitAuth);
+    const at = $("#authToggle");
+    if (at) at.addEventListener("click", () => setAuthMode(authMode === "login" ? "signup" : "login"));
+    if (window.Livesify) {
+      window.Livesify.sendRoomMessage = sendRoomMessage;
+      window.Livesify.logGift = logGift;
+      window.Livesify.openLogin = openLogin;
+    }
+    const bb = $("#bioBtn");
+    if (bb) bb.addEventListener("click", async () => {
+      if (bioEnrolled()) {
+        try { localStorage.removeItem(BIO_KEY); } catch (e) {}
+        const l = $("#bioLock"); if (l) l.hidden = true;
+        refreshBioBtn(); say("Biometric lock OFF");
+      } else await bioEnroll();
+    });
+    const ub = $("#bioUnlockBtn");
+    if (ub) ub.addEventListener("click", async () => {
+      ub.disabled = true;
+      const ok = await bioUnlock();
+      ub.disabled = false;
+      if (ok) { const l = $("#bioLock"); if (l) l.hidden = true; }
+      else say("Unlock failed — try again");
+    });
     const st = $("#startBtn");
     if (st) st.addEventListener("click", startLive);
     document.addEventListener("livefans:room-open", (e) => {
-      attachViewer(e && e.detail ? e.detail.roomId : null);
+      const id = e && e.detail ? e.detail.roomId : null;
+      attachViewer(id);
+      openChatRoom(id);
     });
-    document.addEventListener("livefans:room-close", detachViewer);
+    document.addEventListener("livefans:room-close", () => { detachViewer(); closeChatRoom(); });
     document.addEventListener("livefans:host-end", () => { endLive(); });
     if (backendReady()) {
+      initAuth();
       fetchRooms();          // initial list
       watchRooms();          // live updates (realtime)
       setInterval(fetchRooms, 15000); // polling fallback + stale cleanup
@@ -2082,6 +2404,8 @@ a{color:var(--main)}
       if (document.hidden && hostRoom) enterPiP();
     });
     window.addEventListener("pagehide", () => { if (hostRoom) enterPiP(); });
+    refreshBioBtn();
+    if (bioEnrolled()) { const l = $("#bioLock"); if (l) l.hidden = false; }
   }
 
   if (document.readyState !== "loading") boot();
