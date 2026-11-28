@@ -233,7 +233,7 @@ a{color:var(--main)}
         <div class="rowcard">🎒 Backpack <span class="muted">· gifts & effects</span></div>
         <div class="rowcard">🔒 Biometric lock <span class="muted">· fingerprint / face</span><span style="margin-left:auto"></span><button class="iconbtn" id="bioBtn" type="button">Set up ›</button></div>
         <div class="rowcard" id="earnOpen" style="cursor:pointer">💰 Host Earnings <span class="muted">· payouts & history</span></div>
-        <div class="rowcard" id="adminOpen" style="cursor:pointer">📊 Revenue Center <span class="muted">· admin: orders, payouts, split</span></div>
+        <div class="rowcard" id="adminOpen" hidden style="cursor:pointer">📊 Revenue Center <span class="muted">· developer only: orders, payouts, split</span></div>
         <div class="rowcard">🏆 Rank <span class="muted">· charm / contribution</span></div>
         <div class="rowcard">💎 Wealth Level <span class="muted">· 1 coin = 1 exp</span></div>
         <div class="rowcard">🕘 History <span class="muted">· watched rooms</span></div>
@@ -286,6 +286,9 @@ a{color:var(--main)}
       <div class="btnrow">
         <button class="paybtn" id="authGo" type="button">Login</button>
         <button class="ghostbtn" id="authToggle" type="button">Create account</button>
+      </div>
+      <div class="btnrow" style="justify-content:center">
+        <button class="ghostbtn" id="authResend" type="button" hidden>Resend confirmation email</button>
       </div>
     </div>
   </div>
@@ -1545,7 +1548,7 @@ a{color:var(--main)}
       "</div></div>" +
       '<div class="modal" id="adminModal" hidden><div class="mbox">' +
       '<div style="display:flex;align-items:center"><h2>📊 Revenue Center</h2><span style="flex:1"></span><button class="iconbtn" data-close="adminModal" type="button">✕</button></div>' +
-      '<div class="muted">Device owner = admin (until accounts land). Demo ledger on this device — the same math runs server-side (Supabase functions) once wired, and only then is it financial truth. Gross − fees/taxes = net; fees &amp; expenses are tracked as separate ledger entries, never silently deducted.</div>' +
+      '<div class="muted">Developer area · <b id="admWho">—</b>. Demo ledger on this device — the same math runs server-side (Supabase functions) once wired, and only then is it financial truth. Gross − fees/taxes = net; fees &amp; expenses are tracked as separate ledger entries, never silently deducted.</div>' +
       '<div class="statgrid" id="admStats"></div>' +
       '<div class="btnrow"><span class="muted">Range</span><span id="admRange"></span><span id="admCustom" hidden><input type="date" id="admFrom"> – <input type="date" id="admTo"></span>' +
       '<button class="ghostbtn" id="csvBtn" type="button">Export CSV</button></div>' +
@@ -1616,12 +1619,16 @@ a{color:var(--main)}
   function stat(v, l) { return '<div class="stat"><div class="sv">' + esc(v) + '</div><div class="sl">' + esc(l) + "</div></div>"; }
 
   function openAdmin() {
+    if (window.Livesify && window.Livesify.requireDeveloper && window.Livesify.requireDeveloper()) return;
     ensureModals();
     renderAdmin();
     $("#adminModal").hidden = false;
   }
   function renderAdmin() {
     var cfg = api.config();
+    var who = "developer";
+    try { if (window.Livesify && window.Livesify.devLabel) who = window.Livesify.devLabel(); } catch (e) {}
+    var whoEl = $("#admWho"); if (whoEl) whoEl.textContent = who;
     $("#admRange").innerHTML = rangeSelectHTML("admin", rangeState.admin);
     $("#admCustom").hidden = rangeState.admin !== "custom";
     var b = rangeBounds("admin");
@@ -1667,7 +1674,10 @@ a{color:var(--main)}
       var t = e.target;
       if (!t || !t.getAttribute) return;
       if (t.id === "earnOpen") { openEarnings(earnRoomId); return; }
-      if (t.id === "adminOpen") { openAdmin(); return; }
+      if (t.id === "adminOpen") {
+        if (window.Livesify && window.Livesify.requireDeveloper && window.Livesify.requireDeveloper()) return;
+        openAdmin(); return;
+      }
       if (t.getAttribute("data-range")) return; // handled on change
       var ap = t.getAttribute("data-approve");
       if (ap) { var r = api.approveOrder(ap); toast(r.ok ? "Approved — coins credited" : "Approve failed: " + r.error); renderAdmin(); return; }
@@ -2049,31 +2059,74 @@ a{color:var(--main)}
   // ---------- Auth + account ----------
   let currentUser = null;   // supabase auth user
   let currentName = "guest";
+  let currentRole = "viewer"; // viewer | host | developer (server is the truth)
+  let profileChannel = null;
+  function isDeveloper() { return !!currentUser && currentRole === "developer"; }
+  function devLabel() {
+    return currentUser
+      ? currentName + " · " + (currentUser.email || "") + " · " + currentRole
+      : "signed out";
+  }
+  function updateAdminRow() {
+    const a = $("#adminOpen");
+    if (a) a.hidden = !(backendReady() && isDeveloper());
+  }
   function refreshAuthUI() {
     const btn = $("#authBtn");
     const nm = $("#mineName"), sub = $("#mineSub"), mb = $("#mineAuthBtn");
     if (currentUser) {
       if (btn) btn.textContent = "@" + currentName;
-      if (nm) nm.textContent = currentName;
-      if (sub) sub.textContent = currentUser.email || "";
+      if (nm) nm.textContent = currentName + (isDeveloper() ? " 🛠" : "");
+      if (sub) sub.textContent = (isDeveloper() ? "Developer · " : "") + (currentUser.email || "");
       if (mb) mb.textContent = "Logout ›";
     } else {
+      currentRole = "viewer";
       if (btn) btn.textContent = "Login";
       if (nm) nm.textContent = "Guest";
       if (sub) sub.textContent = "Login to chat, send gifts & sync profile";
       if (mb) mb.textContent = "Login ›";
     }
+    updateAdminRow();
   }
   async function ensureProfile(sb, user, preferred) {
     const fallback = String(preferred || (user.email || "user").split("@")[0]).slice(0, 24) || "user";
     try {
-      const res = await sb.from("profiles").select("username").eq("id", user.id).maybeSingle();
+      const res = await sb.from("profiles").select("username,role").eq("id", user.id).maybeSingle();
       if (res.error || !res.data) {
         const ins = await sb.from("profiles").insert({ id: user.id, username: fallback });
-        if (!ins.error) { currentName = fallback; return; }
-      } else if (res.data.username) { currentName = res.data.username; return; }
+        if (!ins.error) { currentName = fallback; currentRole = "viewer"; refreshAuthUI(); return; }
+      } else {
+        currentName = res.data.username || fallback;
+        currentRole = res.data.role || "viewer";
+        refreshAuthUI();
+        return;
+      }
     } catch (e) {}
-    if (currentName === "guest") currentName = fallback;
+    if (currentName === "guest") { currentName = fallback; currentRole = "viewer"; }
+    refreshAuthUI();
+  }
+  async function unwatchProfile() {
+    try {
+      if (profileChannel) await (await loadSB()).removeChannel(profileChannel);
+    } catch (e) {}
+    profileChannel = null;
+  }
+  async function watchProfile(sb, id) {
+    await unwatchProfile();
+    if (!id) return;
+    try {
+      profileChannel = sb.channel("profile-" + id)
+        .on("postgres_changes", { event: "UPDATE", schema: "public", table: "profiles", filter: "id=eq." + id },
+          (p) => {
+            try {
+              const r = p.new || {};
+              if (r.username) currentName = String(r.username).slice(0, 24);
+              if (r.role) currentRole = r.role;
+              refreshAuthUI();
+            } catch (e) {}
+          })
+        .subscribe();
+    } catch (e) {}
   }
   async function initAuth() {
     try {
@@ -2081,11 +2134,27 @@ a{color:var(--main)}
       const sess = await sb.auth.getSession();
       const u = sess && sess.data && sess.data.session && sess.data.session.user;
       currentUser = u || null;
-      if (currentUser) await ensureProfile(sb, currentUser);
+      if (currentUser) { await ensureProfile(sb, currentUser); await watchProfile(sb, currentUser.id); }
+      else await unwatchProfile();
       refreshAuthUI();
+      // Landed here from an email-confirm link (Supabase redirects back with ?code=).
+      if (currentUser && /[?&]code=/.test(location.search)) {
+        say("Email confirmed — you're logged in");
+        try { history.replaceState(null, "", location.pathname); } catch (e) {}
+      }
       sb.auth.onAuthStateChange(async (ev, session) => {
         currentUser = (session && session.user) || null;
-        if (currentUser) { try { await ensureProfile(await loadSB(), currentUser); } catch (e) {} }
+        if (currentUser) {
+          try {
+            const sb2 = await loadSB();
+            await ensureProfile(sb2, currentUser);
+            await watchProfile(sb2, currentUser.id);
+          } catch (e) {}
+        } else {
+          currentRole = "viewer";
+          currentName = "guest";
+          await unwatchProfile();
+        }
         refreshAuthUI();
       });
     } catch (e) {}
@@ -2098,6 +2167,7 @@ a{color:var(--main)}
     const tg = $("#authToggle"); if (tg) tg.textContent = mode === "login" ? "Create account" : "Have an account? Login";
     const nm = $("#authName"); if (nm) nm.style.display = mode === "login" ? "none" : "";
     const er = $("#authErr"); if (er) er.textContent = "";
+    const rs = $("#authResend"); if (rs) rs.hidden = true;
   }
   function openLogin(mode) {
     if (!backendReady()) { say("Connect backend first"); return; }
@@ -2112,6 +2182,14 @@ a{color:var(--main)}
     openLogin("signup");
     say("Create an account to continue");
     return true;
+  }
+  // Developer gate: only the promoted developer account opens Revenue Center.
+  // Returns true when the action must stop.
+  function requireDeveloper() {
+    if (!backendReady()) { say("Connect backend first"); return true; }
+    if (!currentUser) { openLogin("signup"); say("Login with the developer account to continue"); return true; }
+    if (!isDeveloper()) { say("Developer account required"); return true; }
+    return false;
   }
   async function submitAuth() {
     const er = $("#authErr");
@@ -2137,10 +2215,25 @@ a{color:var(--main)}
       $("#authModal").hidden = true;
     } catch (e) {
       const msg = (e && e.message) || String(e);
-      if (er) er.textContent = /disabled|not enabled|Email logins/i.test(msg)
-        ? "Email login is OFF — enable it in Supabase → Authentication → Providers → Email."
-        : ("Failed: " + msg);
+      if (/disabled|not enabled|Email logins/i.test(msg)) {
+        if (er) er.textContent = "Email login is OFF — enable it in Supabase → Authentication → Providers → Email.";
+      } else if (/not confirmed|not been confirmed|confirm.*email/i.test(msg)) {
+        if (er) er.textContent = "Email not confirmed yet — check your inbox, or resend below.";
+        const rs = $("#authResend"); if (rs) rs.hidden = false;
+      } else if (er) er.textContent = "Failed: " + msg;
     } finally { if (go) go.disabled = false; }
+  }
+  async function resendConfirm() {
+    const email = (($("#authEmail") || {}).value || "").trim();
+    if (!email) { say("Type your email first"); return; }
+    const rs = $("#authResend"); if (rs) rs.disabled = true;
+    try {
+      const sb = await loadSB();
+      const res = await sb.auth.resend({ type: "signup", email: email });
+      if (res.error) throw res.error;
+      say("Confirmation email sent — check your inbox");
+    } catch (e) { say("Resend failed: " + ((e && e.message) || e)); }
+    finally { if (rs) rs.disabled = false; }
   }
   async function authPrimary() {
     if (!backendReady()) { say("Connect backend first"); return; }
@@ -2151,7 +2244,9 @@ a{color:var(--main)}
     if (!backendReady()) { say("Connect backend first"); return; }
     if (currentUser) {
       try { await (await loadSB()).auth.signOut(); } catch (e) {}
-      currentUser = null; currentName = "guest"; refreshAuthUI();
+      currentUser = null; currentName = "guest"; currentRole = "viewer";
+      await unwatchProfile();
+      refreshAuthUI();
     } else openLogin();
   }
 
@@ -2365,6 +2460,8 @@ a{color:var(--main)}
     if (ac) ac.addEventListener("click", () => { $("#authModal").hidden = true; });
     const ag = $("#authGo");
     if (ag) ag.addEventListener("click", submitAuth);
+    const rs = $("#authResend");
+    if (rs) rs.addEventListener("click", resendConfirm);
     const at = $("#authToggle");
     if (at) at.addEventListener("click", () => setAuthMode(authMode === "login" ? "signup" : "login"));
     if (window.Livesify) {
@@ -2372,6 +2469,9 @@ a{color:var(--main)}
       window.Livesify.logGift = logGift;
       window.Livesify.openLogin = openLogin;
       window.Livesify.requireAuth = requireAuth;
+      window.Livesify.isDeveloper = isDeveloper;
+      window.Livesify.requireDeveloper = requireDeveloper;
+      window.Livesify.devLabel = devLabel;
     }
     const bb = $("#bioBtn");
     if (bb) bb.addEventListener("click", async () => {
