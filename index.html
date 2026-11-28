@@ -260,6 +260,9 @@ a{color:var(--main)}
 .obtns .ghostbtn{flex:1;min-width:0;padding:.55rem .3rem;font-size:.78rem}
 .approvebtn{flex:2;min-width:120px;background:#22c55e;border:none;color:#fff;font-weight:800;
   border-radius:14px;padding:.6rem .8rem;font-size:.9rem}
+/* Swipe-to-delete on top-up history rows (developer): drag left, release. */
+#admOrders .hrow.swipable{touch-action:pan-y;user-select:none;-webkit-user-select:none}
+#admOrders .hrow.swipe-armed{background:rgba(255,59,48,.16);border-radius:10px}
 @media(min-width:700px){.cover{height:180px}}
 @media(max-width:400px){
   .topbar{gap:.35rem;padding:.7rem .5rem}
@@ -1996,11 +1999,11 @@ a{color:var(--main)}
       }
       return { ok: false, error: "order_not_found" };
     },
-    // Developer-only: remove a non-approved order (approved rows stay for audit).
+    // Developer-only: clear a history row (approved or not). This only
+    // removes the row — credited coins and ledger entries stay untouched.
     deleteOrder: function (orderId) {
       var orders = getOrders(), i;
       for (i = 0; i < orders.length; i++) if (orders[i].id === orderId) {
-        if (orders[i].status === "approved") return { ok: false, error: "approved_kept_for_audit" };
         orders.splice(i, 1); putOrders(orders);
         return { ok: true };
       }
@@ -2121,7 +2124,7 @@ a{color:var(--main)}
         var sb = await window.Livesify.getSB(), o = null, i;
         for (i = 0; i < serverOrders.length; i++) if (serverOrders[i].id === id) o = serverOrders[i];
         if (!o) return { ok: false, error: "order_not_found" };
-        if (o.status === "approved") return { ok: false, error: "approved_kept_for_audit" };
+        // History cleanup (approved or not): coins + ledger stay untouched.
         var dr = await sb.from("topup_orders").delete().eq("id", id);
         if (dr.error) throw dr.error;
         return { ok: true };
@@ -2724,14 +2727,14 @@ a{color:var(--main)}
           '<div class="obtns">' + rcpt + ' <button class="approvebtn" data-sapprove="' + o.id + '" type="button">Approve ✓</button> <button class="ghostbtn" data-sreject="' + o.id + '" type="button">Decline</button> <button class="ghostbtn" data-sdel="' + o.id + '" type="button" title="Delete">✕</button> <button class="ghostbtn" data-srevoke="' + o.user_id + '" type="button" title="Revoke user">🚫</button></div></div>';
       });
       if (done.length) {
-        oh += '<div class="muted" style="margin-top:.6rem">History (' + done.length + ')</div>';
+        oh += '<div class="muted" style="margin-top:.6rem">History (' + done.length + ') · swipe a row left to delete it</div>';
         done.slice(0, 10).forEach(function (o) {
           var who3 = esc(api.serverName(o.user_id));
           var rcpt3 = o.proof_url
             ? '<button class="ghostbtn" data-sview="' + o.id + '" type="button">🧾</button>'
             : "";
           var when3 = o.created_at ? new Date(o.created_at).toLocaleString() : "";
-          oh += '<div class="hrow"><span><b>' + who3 + "</b> · " + o.tokens + " coins · " + esc(o.status) + (o.decline_reason ? " · " + esc(o.decline_reason) : "") + "<br><span class='muted'>" + when3 + "</span></span>" +
+          oh += '<div class="hrow swipable" data-swipedel="' + o.id + '" data-delkind="s" data-approved="' + (o.status === "approved" ? 1 : 0) + '"><span><b>' + who3 + "</b> · " + o.tokens + " coins · " + esc(o.status) + (o.decline_reason ? " · " + esc(o.decline_reason) : "") + "<br><span class='muted'>" + when3 + "</span></span>" +
             '<span>' + rcpt3 + (o.status !== "approved" ? ' <button class="ghostbtn" data-sdel="' + o.id + '" type="button">✕</button>' : "") + "</span></div>";
         });
       }
@@ -2752,7 +2755,7 @@ a{color:var(--main)}
         oh += '<div class="hrow"><span><b>' + esc(o.ref) + "</b> · " + o.tokens + " coins · " + esc(o.method) + "<br><span class='muted'>" + new Date(o.at).toLocaleString() + " · " + esc(o.status) + "</span></span>" +
           '<span>' + rcpt + ' <button class="paybtn" data-approve="' + o.id + '" type="button">Approve</button> <button class="ghostbtn" data-reject="' + o.id + '" type="button">Decline</button> <button class="ghostbtn" data-del="' + o.id + '" type="button">Delete</button></span></div>';
       } else {
-        oh += '<div class="hrow"><span><b>' + esc(o.ref) + "</b> · " + o.tokens + " coins<br><span class='muted'>" + esc(o.status) + "</span></span>" +
+        oh += '<div class="hrow swipable" data-swipedel="' + o.id + '" data-delkind="local" data-approved="' + (o.status === "approved" ? 1 : 0) + '"><span><b>' + esc(o.ref) + "</b> · " + o.tokens + " coins<br><span class='muted'>" + esc(o.status) + "</span></span>" +
           '<span>' + rcpt + (o.status === "rejected" ? ' <button class="ghostbtn" data-del="' + o.id + '" type="button">Delete</button>' : "") + "</span></div>";
       }
     });
@@ -2893,7 +2896,7 @@ a{color:var(--main)}
       var del = t.getAttribute("data-del");
       if (del) {
         var dr = api.deleteOrder(del);
-        toast(dr.ok ? "Order deleted" : "Kept: approved orders stay for audit");
+        toast(dr.ok ? "History deleted" : "Delete failed: " + dr.error);
         renderAdmin(); return;
       }
     });
@@ -2947,6 +2950,76 @@ a{color:var(--main)}
         });
       });
     }
+    // Swipe-left to delete top-up history (developer): drag a history row
+    // left and release to delete it. Approved rows ask first — the coins
+    // already paid out stay credited, only the row is removed.
+    (function () {
+      var row = null, x0 = 0, y0 = 0, dx = 0, tracking = false;
+      function target(t) { return (t && t.closest) ? t.closest("#admOrders .hrow.swipable") : null; }
+      function start(x, y, t) {
+        var r = target(t);
+        if (!r) return;
+        row = r; x0 = x; y0 = y; dx = 0; tracking = true; row._lock = null;
+      }
+      function move(x, y, e) {
+        if (!tracking || !row) return;
+        var ddx = x - x0, ddy = y - y0;
+        if (!row._lock) {
+          if (Math.abs(ddx) < 12) return;
+          row._lock = Math.abs(ddx) > Math.abs(ddy) * 1.4 ? "x" : "y";
+          if (row._lock !== "x") { tracking = false; row = null; return; }
+        }
+        if (e && e.cancelable) e.preventDefault();
+        dx = Math.max(-140, Math.min(0, ddx));
+        row.style.transform = "translateX(" + dx + "px)";
+        row.classList.toggle("swipe-armed", dx < -70);
+      }
+      function reset(r) {
+        if (!r) return;
+        r.style.transform = ""; r.classList.remove("swipe-armed"); r._lock = null;
+      }
+      function end() {
+        if (!tracking || !row) return;
+        var r = row, armed = dx < -70;
+        row = null; tracking = false;
+        reset(r);
+        if (armed) doSwipedDelete(r);
+      }
+      function doSwipedDelete(r) {
+        var id = r.getAttribute("data-swipedel"), kind = r.getAttribute("data-delkind"),
+          ap = r.getAttribute("data-approved") === "1";
+        if (!id) return;
+        if (ap) {
+          if (!confirm("Delete this APPROVED record? Coins already credited stay credited — only this history row is removed.")) return;
+        } else {
+          if (!confirm("Delete this history row?")) return;
+        }
+        if (kind === "s") {
+          toast("Deleting…");
+          api.deleteServerOrder(id).then(function (res) {
+            toast(res.ok ? "History deleted" : "Delete failed: " + res.error);
+            refreshServerOrders();
+          });
+        } else {
+          var dr = api.deleteOrder(id);
+          toast(dr.ok ? "History deleted" : "Delete failed: " + dr.error);
+          renderAdmin();
+        }
+      }
+      document.addEventListener("touchstart", function (e) {
+        var t = (e.touches && e.touches[0]) || {};
+        start(t.clientX || 0, t.clientY || 0, e.target);
+      }, { passive: true });
+      document.addEventListener("touchmove", function (e) {
+        var t = (e.touches && e.touches[0]) || {};
+        move(t.clientX || 0, t.clientY || 0, e);
+      }, { passive: false });
+      document.addEventListener("touchend", end);
+      document.addEventListener("touchcancel", function () { reset(row); row = null; tracking = false; });
+      document.addEventListener("mousedown", function (e) { start(e.clientX, e.clientY, e.target); });
+      document.addEventListener("mousemove", function (e) { move(e.clientX, e.clientY, null); });
+      document.addEventListener("mouseup", end);
+    })();
   }
 
   window.Revenue = api;
@@ -3194,6 +3267,7 @@ a{color:var(--main)}
       const sw = $("#switchCamBtn");
       if (sw) sw.textContent = camFacing === "user" ? "🔄 Rear camera" : "🔄 Front camera";
       updateMirror();
+      pushCamMeta(hostRoom, camFacing === "user"); // viewers re-mirror live
     } catch (e) {
       camFacing = camFacing === "user" ? "environment" : "user"; // revert on failure
       if (st) st.textContent = "Can't switch camera on this device.";
@@ -3201,13 +3275,48 @@ a{color:var(--main)}
   }
 
   // Mirrored selfie view for the front camera (preview + the host's own
-  // room view). Viewers watching someone else always see it unmirrored.
+  // room view). Viewers mirror it too (see frontFromMeta in the viewer path).
   function updateMirror() {
     const front = camFacing === "user";
     const pv = $("#hostPreview");
     if (pv) pv.classList.toggle("mirror", front);
     const rv = $("#roomVideo");
     if (rv) rv.classList.toggle("mirror", front && !!hostRoom && viewingId === hostLocalId);
+  }
+
+  // Camera-facing signal: the publisher tags their participant metadata, so
+  // EVERYONE (host, viewers, guests) mirrors front-camera video the same way.
+  // Viewers and the guest PiP read this — no extra server calls needed.
+  function facingOf(room, fallbackFront) {
+    try {
+      const pubs = room && room.localParticipant ? Array.from(room.localParticipant.videoTrackPublications.values()) : [];
+      for (const p of pubs) {
+        const mt = p.track && p.track.mediaStreamTrack;
+        const fm = mt && mt.getSettings ? mt.getSettings().facingMode : null;
+        if (fm === "user") return "front";
+        if (fm === "environment") return "rear";
+      }
+    } catch (e) {}
+    return fallbackFront ? "front" : "rear";
+  }
+  async function pushCamMeta(room, fallbackFront) {
+    try {
+      if (room && room.localParticipant && room.localParticipant.setMetadata)
+        await room.localParticipant.setMetadata(JSON.stringify({ cam: facingOf(room, fallbackFront) }));
+    } catch (e) {}
+  }
+  // Everyone mirrors front-camera video (selfie style), viewers included.
+  // No metadata (older app version) → assume front, the phone default.
+  function frontFromMeta(participant) {
+    try {
+      const m = participant && participant.metadata;
+      if (m) {
+        const o = JSON.parse(m);
+        if (o && o.cam === "rear") return false;
+        if (o && o.cam === "front") return true;
+      }
+    } catch (e) {}
+    return true;
   }
 
   async function startLive() {
@@ -3245,6 +3354,7 @@ a{color:var(--main)}
         await hostRoom.localParticipant.setCameraEnabled(true);
         await hostRoom.localParticipant.setMicrophoneEnabled(true);
       }
+      pushCamMeta(hostRoom, camFacing === "user"); // viewers mirror front cam too
       const id = "local-" + Date.now().toString(36);
       hostLocalId = id;
       sessionRooms[id] = hostLkName;
@@ -3311,7 +3421,8 @@ a{color:var(--main)}
     if (ident.indexOf("guest_") !== 0) return false;
     if (track.kind === "video") {
       const gv = $("#guestVideo"), gm = $("#guestMic");
-      if (gv && !guestRoom) { try { track.attach(gv); } catch (e) {} gv.hidden = false; gv.classList.remove("mirror"); }
+      // Everyone mirrors the guest's front camera (host + all viewers).
+      if (gv && !guestRoom) { try { track.attach(gv); } catch (e) {} gv.hidden = false; gv.classList.toggle("mirror", frontFromMeta(participant)); }
       if (gm) gm.hidden = true;
     } else if (track.kind === "audio") {
       try { track.attach(); } catch (e) {}
@@ -3324,6 +3435,16 @@ a{color:var(--main)}
     if (!room || !room.on) return;
     try {
       room.on("trackSubscribed", (track, pub, participant) => { showGuestTrack(track, participant); });
+      // Guest camera facing can arrive/update any time — keep the PiP mirrored.
+      room.on("participantMetadataChanged", (participant) => {
+        try {
+          const ident = String((participant && participant.identity) || "");
+          if (ident.indexOf("guest_") === 0) {
+            const gv = $("#guestVideo");
+            if (gv && !gv.hidden) gv.classList.toggle("mirror", frontFromMeta(participant));
+          }
+        } catch (e) {}
+      });
       room.on("trackUnsubscribed", (track, pub, participant) => {
         const ident = String((participant && participant.identity) || "");
         if (ident.indexOf("guest_") === 0) hideGuestPiP();
@@ -3340,11 +3461,12 @@ a{color:var(--main)}
     if (withVideo) {
       try { await guestRoom.localParticipant.setCameraEnabled(true); }
       catch (e) { guestIsVideo = false; }
+      pushCamMeta(guestRoom, true); // everyone mirrors my front camera too
       try {
         const pubs = Array.from(guestRoom.localParticipant.videoTrackPublications.values());
         const lt = pubs.length ? pubs[0].track : null;
         const gv = $("#guestVideo");
-        if (lt && gv) { lt.attach(gv); gv.hidden = false; gv.classList.add("mirror"); }
+        if (lt && gv) { lt.attach(gv); gv.hidden = false; gv.classList.toggle("mirror", facingOf(guestRoom, true) === "front"); }
         const gm = $("#guestMic"); if (gm) gm.hidden = true;
       } catch (e) {}
     } else {
@@ -4253,10 +4375,26 @@ a{color:var(--main)}
           track.attach(v);
           if (v) v.hidden = false;
           if (p) p.hidden = true;
+          // Viewers see the host mirrored on front camera (selfie style),
+          // exactly like the host sees themselves.
+          try { if (v) v.classList.toggle("mirror", frontFromMeta(participant)); } catch (e) {}
           exitStandby(viewingId); // host is back (or first frames arrived)
           updateMirror();
         }
         if (track.kind === LK.Track.Kind.Audio) track.attach();
+      });
+      // Host switched front/rear mid-stream — re-mirror without rejoining.
+      viewerRoom.on(LK.RoomEvent.ParticipantMetadataChanged, (participant) => {
+        try {
+          const ident = String((participant && participant.identity) || "");
+          if (ident.indexOf("guest_") === 0) {
+            const gv = $("#guestVideo");
+            if (gv && !gv.hidden) gv.classList.toggle("mirror", frontFromMeta(participant));
+          } else {
+            const v = $("#roomVideo");
+            if (v && !v.hidden) v.classList.toggle("mirror", frontFromMeta(participant));
+          }
+        } catch (e) {}
       });
       viewerRoom.on(LK.RoomEvent.ParticipantDisconnected, () => {
         // No clean End Live (back button, killed app, lost signal): give the
