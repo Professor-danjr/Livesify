@@ -437,6 +437,19 @@ a{color:var(--main)}
     </div>
   </div>
 
+  <!-- Guest request pop-up (host only): viewer wants audio/video call -->
+  <div class="modal" id="guestReqModal" hidden>
+    <div class="mbox" style="text-align:center">
+      <div style="font-size:2.4rem">🎙</div>
+      <h2>Guest request</h2>
+      <div class="muted" id="guestReqMsg">Someone wants to join as guest.</div>
+      <div class="btnrow" style="justify-content:center;margin-top:1rem">
+        <button class="paybtn" id="guestReqAcceptBtn" type="button">Accept</button>
+        <button class="ghostbtn" id="guestReqDeclineBtn" type="button">Decline</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Account notice (top-up approved / declined / revoked) -->
   <div class="modal" id="notifySheet" hidden>
     <div class="mbox" style="text-align:center">
@@ -1165,21 +1178,25 @@ a{color:var(--main)}
     const lb2 = $("#likeBtn"); if (lb2) lb2.addEventListener("click", likeRoom);
     const aj = $("#audioJoinBtn"); if (aj) aj.addEventListener("click", () => guestJoinClick(false));
     const vj = $("#videoJoinBtn"); if (vj) vj.addEventListener("click", () => guestJoinClick(true));
-    // Host approval buttons (guest request banner).
-    const agb = $("#guestApproveBtn"); if (agb) agb.addEventListener("click", async () => {
+    // Host approval: pop-up dialog on the host screen (Accept / Decline).
+    async function approvePending() {
       if (!pendingGuest) { hideGuestReq(); return; }
       const q = pendingGuest; hideGuestReq();
       try { if (window.Livesify && window.Livesify.approveGuest) await window.Livesify.approveGuest(q.id); } catch (e) {}
       addChat("System", "Host approved " + q.name + " 🎙");
       toast("Approved " + q.name);
-    });
-    const dgb = $("#guestDeclineBtn"); if (dgb) dgb.addEventListener("click", async () => {
+    }
+    async function declinePending() {
       if (!pendingGuest) { hideGuestReq(); return; }
       const q = pendingGuest; hideGuestReq();
       try { if (window.Livesify && window.Livesify.declineGuest) await window.Livesify.declineGuest(q.id); } catch (e) {}
       addChat("System", "Host declined " + q.name + ".");
       toast("Declined " + q.name);
-    });
+    }
+    const agb = $("#guestApproveBtn"); if (agb) agb.addEventListener("click", approvePending);
+    const dgb = $("#guestDeclineBtn"); if (dgb) dgb.addEventListener("click", declinePending);
+    const agm = $("#guestReqAcceptBtn"); if (agm) agm.addEventListener("click", approvePending);
+    const dgm = $("#guestReqDeclineBtn"); if (dgm) dgm.addEventListener("click", declinePending);
     // Viewer accepted / declined the host's guest invite.
     const iab = $("#inviteAcceptBtn"); if (iab) iab.addEventListener("click", async () => {
       hideInvite();
@@ -1354,14 +1371,23 @@ a{color:var(--main)}
   function hideGuestReq() {
     pendingGuest = null;
     const b = $("#guestReqBanner"); if (b) b.hidden = true;
+    const m = $("#guestReqModal"); if (m) m.hidden = true;
   }
   function showGuestReq(q) {
     pendingGuest = q;
+    const msg = q.name + " wants to join " + (q.video ? "on camera 📹" : "on mic 🎙") + ". Allow them on stage?";
+    const m = $("#guestReqModal");
+    if (m) {
+      const t = $("#guestReqMsg");
+      if (t) t.textContent = msg;
+      m.hidden = false; // pop-up dialog on the host screen
+    }
     const b = $("#guestReqBanner");
-    if (!b) return;
-    const t = $("#guestReqText");
-    if (t) t.textContent = q.name + " wants to join" + (q.video ? " on camera 📹" : " on mic 🎙");
-    b.hidden = false;
+    if (b) {
+      const t = $("#guestReqText");
+      if (t) t.textContent = q.name + " wants to join" + (q.video ? " on camera 📹" : " on mic 🎙");
+      b.hidden = false;
+    }
   }
   // ---------- Host moderation controls (invite / mute / ban) ----------
   // The host picks a viewer from the chatter list and can invite them on
