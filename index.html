@@ -471,6 +471,7 @@ a{color:var(--main)}
     <div class="mbox">
       <div style="display:flex;align-items:center"><h2>📡 Go Live</h2><span style="flex:1"></span><button class="iconbtn" id="closeHost" type="button">✕</button></div>
       <div class="muted" id="hostStatus">Preview your camera, then start. Viewers find you under Hot / Explore.</div>
+      <div class="addrbox" id="splitInfo" style="margin-top:.6rem">💰 <b>Limited edition: hatian sa gifts <span id="splitHostPct">50</span>/<span id="splitDevPct">50</span></b><br><span id="splitText">Bawat gift na matatanggap mo ay hahatiin — 50% mapupunta sa Host Earnings mo, 50% sa developer para sa server at app. Halimbawa: gift na ₱20 → ₱10 sa'yo, ₱10 sa developer. Pansamantalang hatian ito at maaaring ayusin ng developer sa hinaharap.</span></div>
       <video id="hostPreview" playsinline muted autoplay></video>
       <input id="hostTitle" placeholder="Stream title (e.g. Late night chat)" maxlength="60" />
       <select id="hostTag">
@@ -704,6 +705,12 @@ a{color:var(--main)}
     if (eb) eb.hidden = !mine; // host ends the stream from inside the room view
     const log = $("#chatLog"); log.innerHTML = "";
     addChat("System", mine ? "You are hosting " + h.name + " — viewer chats and gifts appear here." : "You are watching " + h.name + ".");
+    if (mine) {
+      try {
+        const sp = giftSplit();
+        addChat("System", "💰 Paalala (limited edition): bawat gift ay " + sp.hostPct + "/" + sp.devPct + " — " + sp.hostPct + "% sa Host Earnings mo, " + sp.devPct + "% sa developer. Maaaring ayusin ito ng developer sa hinaharap.");
+      } catch (e) {}
+    }
     // Fresh room: clear any ended-state from a previous room.
     const se0 = $("#sendChat"); if (se0) se0.disabled = false;
     const ci0 = $("#chatInput"); if (ci0) { ci0.disabled = false; ci0.placeholder = "Say hello…"; }
@@ -786,6 +793,27 @@ a{color:var(--main)}
     log.appendChild(d);
     while (log.children.length > 4) log.removeChild(log.firstChild);
     try { log.scrollTop = log.scrollHeight; } catch (e) {}
+  }
+
+  // ---------- Gift split explanation (host 50 / developer 50) ----------
+  // Shown in the Go Live modal and reminded when the live starts.
+  function giftSplit() {
+    try {
+      if (window.Revenue && window.Revenue.split) {
+        const s = window.Revenue.split();
+        if (s && (s.hostPct >= 0)) return { hostPct: s.hostPct, devPct: s.devPct };
+      }
+    } catch (e) {}
+    return { hostPct: 50, devPct: 50 };
+  }
+  function refreshSplitInfo() {
+    try {
+      const s = giftSplit();
+      const a = $("#splitHostPct"); if (a) a.textContent = s.hostPct;
+      const b = $("#splitDevPct"); if (b) b.textContent = s.devPct;
+      const t = $("#splitText");
+      if (t) t.textContent = "Bawat gift na matatanggap mo ay hahatiin — " + s.hostPct + "% mapupunta sa Host Earnings mo, " + s.devPct + "% sa developer para sa server at app. Halimbawa: gift na ₱20 → ₱" + (20 * s.hostPct / 100) + " sa'yo, ₱" + (20 * s.devPct / 100) + " sa developer. Limited edition ito at maaaring ayusin ng developer sa hinaharap.";
+    } catch (e) {}
   }
 
   // ---------- Match ----------
@@ -1048,6 +1076,15 @@ a{color:var(--main)}
 
   // ---------- Boot ----------
   function boot() {
+    // Refresh the gift-split box every time the Go Live modal opens
+    // (the modal is opened from live.js, so watch instead of wiring).
+    try {
+      const hm = $("#hostModal");
+      if (hm && window.MutationObserver) {
+        new MutationObserver(() => { if (!hm.hidden) refreshSplitInfo(); })
+          .observe(hm, { attributes: true, attributeFilter: ["hidden"] });
+      }
+    } catch (e) {}
     // App icon as favicon (topbar logo doubles as the browser tab icon).
     try {
       if (!document.querySelector('link[rel="icon"]')) {
@@ -2032,8 +2069,11 @@ a{color:var(--main)}
       } catch (e) { return { ok: false, error: e.code || "reverse_failed" }; }
     },
 
-    hostStats: function (roomId) {
-      var s = getStore(), i, t;
+    split: function () {
+      try { var s = getStore(); return { hostPct: s.config.hostPct, devPct: s.config.devPct }; }
+      catch (e) { return { hostPct: 50, devPct: 50 }; }
+    },
+    hostStats: function (roomId) {      var s = getStore(), i, t;
       var gifts = 0, tokens = 0, gross = 0, host = 0;
       for (i = 0; i < s.gifts.length; i++) {
         t = s.gifts[i];
