@@ -173,18 +173,30 @@ main{flex:1;padding:.8rem .8rem 10rem}
   font-size:.78rem;white-space:nowrap;cursor:pointer;color:var(--text)}
 .gift b{color:var(--main)}
 .gift:disabled{opacity:.45}
-/* wallet modal (iOS bottom sheet) */
+/* wallet modal (iOS bottom sheet) — auto-fit: header/footer always visible,
+   body scrolls. Uses 100dvh + safe-area + JS visualViewport fit so Brave's
+   bottom toolbar can never cover the ✕ or I HAVE PAID. */
 .modal{position:fixed;inset:0;z-index:70;display:flex;align-items:flex-end;justify-content:center;background:#000000aa}
 .modal[hidden]{display:none}
 /* Receipt lightbox must sit ABOVE Revenue Center / Earnings (same z-index would
    leave it painted underneath since it comes earlier in the DOM). */
 #imgLight{z-index:90}
 .mbox{width:100%;max-width:480px;background:#15151f;border-radius:18px 18px 0 0;
-  border:1px solid var(--line);max-height:88vh;overflow:auto;padding:.6rem 1rem 1rem}
-.mbox::before{content:"";display:block;width:38px;height:5px;border-radius:3px;background:rgba(255,255,255,.18);margin:0 auto .7rem}
+  border:1px solid var(--line);max-height:88vh;max-height:calc(100dvh - 12px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  padding:.6rem 1rem 1rem;padding-bottom:calc(1rem + env(safe-area-inset-bottom, 0px));
+  display:flex;flex-direction:column;overflow:hidden}
+@supports not (height:100dvh){
+  .mbox{max-height:calc(88vh - env(safe-area-inset-bottom, 0px))}
+}
+.mbox::before{content:"";display:block;width:38px;height:5px;border-radius:3px;background:rgba(255,255,255,.18);margin:0 auto .7rem;flex:none}
 .mbox h2{margin:.1rem 0 .3rem;font-size:1.1rem;letter-spacing:-.01em}
-/* Sticky sheet header: the ✕ stays reachable even when scrolled deep (wallet). */
-.mbox .mhead{position:sticky;top:0;background:#15151f;z-index:5;padding:.7rem 0 .6rem;margin:0 0 .2rem;border-bottom:1px solid var(--line)}
+/* Fixed (non-scrolling) sheet header: the ✕ stays reachable even when the
+   body is scrolled deep, even in browsers where position:sticky is buggy
+   (older Brave/WebView). .mbox itself never scrolls — only .mbody does. */
+.mbox .mhead{flex:none;position:sticky;top:0;background:#15151f;z-index:5;padding:.7rem 0 .6rem;margin:0 0 .2rem;border-bottom:1px solid var(--line)}
+.mbox .mhead .iconbtn{min-width:44px;min-height:44px;font-size:1.1rem;font-weight:800}
+/* Scrollable sheet body — the ONLY scroller inside .mbox. */
+.mbox .mbody{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding-bottom:.4rem}
 /* Sticky wallet action bar: I HAVE PAID stays reachable at the bottom while scrolling. */
 #payDetail .btnrow{position:sticky;bottom:0;background:#15151f;z-index:4;padding:.7rem 0 .3rem;margin-bottom:0;border-top:1px solid var(--line)}
 @media(max-height:700px){.qrimg{width:min(200px,70%)}}
@@ -446,7 +458,8 @@ a{color:var(--main)}
   <!-- Login / signup -->
   <div class="modal" id="authModal" hidden>
     <div class="mbox">
-      <div style="display:flex;align-items:center"><h2>🔐 <span id="authTitle">Login</span></h2><span style="flex:1"></span><button class="iconbtn" id="authClose" type="button">✕</button></div>
+      <div class="mhead" style="display:flex;align-items:center"><h2>🔐 <span id="authTitle">Login</span></h2><span style="flex:1"></span><button class="iconbtn" id="authClose" type="button" aria-label="Close">✕</button></div>
+      <div class="mbody">
       <div class="muted" id="authErr" style="color:#ff5d5d;min-height:1.2em"></div>
       <input id="authName" placeholder="Username (new accounts)" maxlength="24" />
       <input id="authEmail" type="email" placeholder="Email" autocomplete="email" />
@@ -457,6 +470,7 @@ a{color:var(--main)}
       </div>
       <div class="btnrow" style="justify-content:center">
         <button class="ghostbtn" id="authResend" type="button" hidden>Resend confirmation email</button>
+      </div>
       </div>
     </div>
   </div>
@@ -502,7 +516,8 @@ a{color:var(--main)}
   <!-- Wallet / top-up modal -->
   <div class="modal" id="walletModal" hidden>
     <div class="mbox">
-      <div class="mhead" style="display:flex;align-items:center"><h2>🪙 Wallet — Top Up</h2><span style="flex:1"></span><button class="iconbtn" id="closeWallet" type="button">✕</button></div>
+      <div class="mhead" style="display:flex;align-items:center"><h2>🪙 Wallet — Top Up</h2><span style="flex:1"></span><button class="iconbtn" id="closeWallet" type="button" aria-label="Close wallet">✕</button></div>
+      <div class="mbody">
       <div class="muted">Pick coins, choose MariBank, GCash or Maya, scan the QR with your bank/e-wallet app, then tap I HAVE PAID.</div>
       <div class="balance"><span style="font-size:1.6rem">🪙</span><span class="n tokBal">100</span><span class="muted">balance</span></div>
       <div class="sec-title" style="font-size:.9rem">1 · Choose package</div>
@@ -516,13 +531,15 @@ a{color:var(--main)}
       <div class="sec-title" style="font-size:.9rem">2 · Choose payment method</div>
       <div class="chips" id="chanRow"></div>
       <div id="payDetail"></div>
+      </div>
     </div>
   </div>
 
   <!-- Go Live / host modal -->
   <div class="modal" id="hostModal" hidden>
     <div class="mbox">
-      <div class="mhead" style="display:flex;align-items:center"><h2>📡 Go Live</h2><span style="flex:1"></span><button class="iconbtn" id="closeHost" type="button">✕</button></div>
+      <div class="mhead" style="display:flex;align-items:center"><h2>📡 Go Live</h2><span style="flex:1"></span><button class="iconbtn" id="closeHost" type="button" aria-label="Close">✕</button></div>
+      <div class="mbody">
       <div class="muted" id="hostStatus">Preview your camera, then start. Viewers find you under Hot / Explore.</div>
       <div class="addrbox" id="splitInfo" style="margin-top:.6rem">💰 <b>Limited edition: hatian sa gifts <span id="splitHostPct">50</span>/<span id="splitDevPct">50</span></b><br><span id="splitText">Bawat gift na matatanggap mo ay hahatiin — 50% mapupunta sa Host Earnings mo, 50% sa developer para sa server at app. Halimbawa: gift na ₱20 → ₱10 sa'yo, ₱10 sa developer. Pansamantalang hatian ito at maaaring ayusin ng developer sa hinaharap.</span></div>
       <video id="hostPreview" playsinline muted autoplay></video>
@@ -534,13 +551,15 @@ a{color:var(--main)}
         <button class="ghostbtn" id="switchCamBtn" type="button">🔄 Rear camera</button>
         <button class="paybtn" id="startBtn" type="button">Start Live</button>
       </div>
+      </div>
     </div>
   </div>
 
   <!-- Receipt bottom sheet (after I HAVE PAID) -->
   <div class="modal" id="receiptSheet" hidden>
     <div class="mbox">
-      <div class="mhead" style="display:flex;align-items:center"><h2>🧾 Payment receipt</h2><span style="flex:1"></span><button class="iconbtn" id="closeReceipt" type="button">✕</button></div>
+      <div class="mhead" style="display:flex;align-items:center"><h2>🧾 Payment receipt</h2><span style="flex:1"></span><button class="iconbtn" id="closeReceipt" type="button" aria-label="Close">✕</button></div>
+      <div class="mbody">
       <div class="muted" id="receiptSummary"></div>
       <div class="btnrow" style="flex-direction:column">
         <button class="paybtn" id="uploadReceiptBtn" type="button">📤 Upload receipt</button>
@@ -548,6 +567,7 @@ a{color:var(--main)}
       </div>
       <input type="file" id="receiptFile" accept="image/*" hidden />
       <div class="disclaimer">Upload here for in-app verification, or send it directly in Messenger. Either way your order is recorded as pending until the developer approves it.</div>
+      </div>
     </div>
   </div>
 </div>
@@ -1240,6 +1260,53 @@ a{color:var(--main)}
     watchPopups();
     window.Livesify.trapBack = function () { watchPopups(); trapBack(); };
     window.Livesify.releaseBack = releaseBack;
+    // Auto-fit bottom sheets to the REAL visible viewport.
+    // Brave keeps a bottom toolbar on screen (Chrome doesn't), so 88vh/100vh
+    // alone can push the ✕ header off-screen or hide I HAVE PAID under the
+    // toolbar. visualViewport.height tracks the truly visible area, so every
+    // .mbox is capped to it — header + footer stay reachable on any browser.
+    function fitSheets() {
+      try {
+        var h = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 0;
+        if (!h) return;
+        // Sheet must ALWAYS fit inside the visible area (Brave toolbar etc).
+        // Never clamp above the viewport: on tiny embeds the sheet shrinks.
+        var max = Math.floor(h - 12);
+        if (max < 120) max = Math.max(80, Math.floor(h - 8));
+        var boxes = document.querySelectorAll(".mbox");
+        for (var i = 0; i < boxes.length; i++) boxes[i].style.maxHeight = max + "px";
+      } catch (e) {}
+    }
+    window.Livesify.fitSheets = fitSheets;
+    try {
+      if (window.visualViewport && window.visualViewport.addEventListener)
+        window.visualViewport.addEventListener("resize", fitSheets);
+      window.addEventListener("resize", fitSheets);
+      window.addEventListener("orientationchange", function () { setTimeout(fitSheets, 120); });
+    } catch (e) {}
+    fitSheets();
+    // Extra exits so the wallet can never trap the user: Esc key + swipe-down
+    // on any sheet header (touch gesture mirrors the phone back button).
+    try {
+      document.addEventListener("keydown", function (e) {
+        if (e && e.key === "Escape" && anyPopupOpen()) { closeAllPopups(); try { releaseBack(); } catch (err) {} }
+      });
+      var swipeY = null;
+      document.addEventListener("touchstart", function (e) {
+        try {
+          var h = e.target && e.target.closest ? e.target.closest(".mhead") : null;
+          swipeY = h ? (e.touches[0].clientY) : null;
+        } catch (err) { swipeY = null; }
+      }, { passive: true });
+      document.addEventListener("touchend", function (e) {
+        try {
+          if (swipeY == null) return;
+          var dy = (e.changedTouches[0].clientY) - swipeY;
+          swipeY = null;
+          if (dy > 64 && anyPopupOpen()) { closeAllPopups(); try { releaseBack(); } catch (err) {} }
+        } catch (err) { swipeY = null; }
+      }, { passive: true });
+    } catch (e) {}
     // Refresh the gift-split box every time the Go Live modal opens
     // (the modal is opened from live.js, so watch instead of wiring).
     try {
@@ -1740,7 +1807,7 @@ a{color:var(--main)}
     } catch (e) {}
   }
 
-  function openWallet() { renderWallet(); renderPackages(); $("#walletModal").hidden = false; try { if (window.Livesify && window.Livesify.refreshBalance) window.Livesify.refreshBalance(); } catch (e) {} try { if (window.Livesify && window.Livesify.trapBack) window.Livesify.trapBack(); } catch (e) {} }
+  function openWallet() { renderWallet(); renderPackages(); $("#walletModal").hidden = false; try { if (window.Livesify && window.Livesify.fitSheets) window.Livesify.fitSheets(); } catch (e) {} try { if (window.Livesify && window.Livesify.refreshBalance) window.Livesify.refreshBalance(); } catch (e) {} try { if (window.Livesify && window.Livesify.trapBack) window.Livesify.trapBack(); } catch (e) {} }
 
   window.Livesify = { go: go, openWallet: openWallet, credit: credit, syncCoins: syncCoins, METHODS: METHODS,
     addLocalRoom: addLocalRoom, removeLocalRoom: removeLocalRoom,
@@ -2763,7 +2830,8 @@ a{color:var(--main)}
     var wrap = document.createElement("div");
     wrap.innerHTML =
       '<div class="modal" id="earnModal" hidden><div class="mbox">' +
-      '<div class="mhead" style="display:flex;align-items:center"><h2>💰 Host Earnings</h2><span style="flex:1"></span><button class="iconbtn" data-close="earnModal" type="button">✕</button></div>' +
+      '<div class="mhead" style="display:flex;align-items:center"><h2>💰 Host Earnings</h2><span style="flex:1"></span><button class="iconbtn" data-close="earnModal" type="button" aria-label="Close">✕</button></div>' +
+      '<div class="mbody">' +
       '<div class="muted">Room: <b id="earnRoom">—</b> · split <b id="earnSplit">50/50</b> · every row shows its exact math.</div>' +
       '<div class="statgrid" id="earnStats"></div>' +
       '<div class="btnrow"><span class="muted">Range</span><span id="earnRange"></span><span id="earnCustom" hidden><input type="date" id="earnFrom"> – <input type="date" id="earnTo"></span></div>' +
@@ -2772,13 +2840,14 @@ a{color:var(--main)}
       '<div class="btnrow"><input id="wdAmount" inputmode="decimal" placeholder="₱ amount" style="flex:1"><input id="wdAcct" placeholder="GCash/Maya number" style="flex:1"></div>' +
       '<div class="btnrow"><button class="paybtn" id="wdReq" type="button">Request payout</button></div>' +
       '<div class="sec-title" style="font-size:.9rem">Payout history</div><div id="wdHist"></div>' +
-      "</div></div>" +
+      "</div></div></div>" +
       '<div class="modal" id="imgLight" hidden><div class="mbox" style="text-align:center">' +
-      '<div class="mhead" style="display:flex;align-items:center"><h2>🧾 Receipt</h2><span style="flex:1"></span><button class="iconbtn" data-close="imgLight" type="button">✕</button></div>' +
-      '<img id="imgLightImg" style="width:100%;height:auto;border-radius:12px;background:#fff" alt="Payment receipt" />' +
+      '<div class="mhead" style="display:flex;align-items:center"><h2>🧾 Receipt</h2><span style="flex:1"></span><button class="iconbtn" data-close="imgLight" type="button" aria-label="Close">✕</button></div>' +
+      '<div class="mbody"><img id="imgLightImg" style="width:100%;height:auto;border-radius:12px;background:#fff" alt="Payment receipt" /></div>' +
       "</div></div>" +
       '<div class="modal" id="adminModal" hidden><div class="mbox">' +
-      '<div class="mhead" style="display:flex;align-items:center"><h2>📊 Revenue Center</h2><span style="flex:1"></span><button class="iconbtn" data-close="adminModal" type="button">✕</button></div>' +
+      '<div class="mhead" style="display:flex;align-items:center"><h2>📊 Revenue Center</h2><span style="flex:1"></span><button class="iconbtn" data-close="adminModal" type="button" aria-label="Close">✕</button></div>' +
+      '<div class="mbody">' +
       '<div class="muted">Developer area · <b id="admWho">—</b>. Approvals credit coins instantly; every action is audited.</div>' +
       '<div class="statgrid" id="admStats"></div>' +
       '<div class="atabs" role="tablist">' +
@@ -2804,6 +2873,7 @@ a{color:var(--main)}
       '<div class="sec-title" style="font-size:.9rem">🧪 Demo coins (testing)</div>' +
       '<div id="demoBox"></div>' +
       "</div>" +
+      "</div>" + // close .mbody
       "</div></div>";
     document.body.appendChild(wrap);
     $all("[data-close]", wrap).forEach(function (b) {
