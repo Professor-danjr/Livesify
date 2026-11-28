@@ -520,6 +520,7 @@ a{color:var(--main)}
 
   // ---------- Room ----------
   function openRoom(id) {
+    if (window.Livesify && window.Livesify.requireAuth && window.Livesify.requireAuth()) return;
     const h = HOSTS.find(x => x.id === id); if (!h) return;
     if (h.premium && !h._unlocked) {
       if (!spend(h.cost || 50, "Unlock VIP room " + h.name)) return;
@@ -2098,10 +2099,19 @@ a{color:var(--main)}
     const nm = $("#authName"); if (nm) nm.style.display = mode === "login" ? "none" : "";
     const er = $("#authErr"); if (er) er.textContent = "";
   }
-  function openLogin() {
+  function openLogin(mode) {
     if (!backendReady()) { say("Connect backend first"); return; }
     const m = $("#authModal"); if (!m) return;
-    m.hidden = false; setAuthMode(authMode);
+    m.hidden = false; setAuthMode(mode || authMode);
+  }
+  // Gate: guests can't host or watch. Returns true when the action must stop
+  // (signup sheet shown instead).
+  function requireAuth() {
+    if (!backendReady()) return false; // no login system without backend
+    if (currentUser) return false;
+    openLogin("signup");
+    say("Create an account to continue");
+    return true;
   }
   async function submitAuth() {
     const er = $("#authErr");
@@ -2333,7 +2343,10 @@ a{color:var(--main)}
   // ---------- Boot ----------
   function boot() {
     const fab = $("#goLiveFab");
-    if (fab) fab.addEventListener("click", () => { $("#hostModal").hidden = false; enableCamera(); });
+    if (fab) fab.addEventListener("click", () => {
+      if (requireAuth()) return; // guests get the signup sheet, not the camera
+      $("#hostModal").hidden = false; enableCamera();
+    });
     const ch = $("#closeHost");
     if (ch) ch.addEventListener("click", async () => {
       $("#hostModal").hidden = true;
@@ -2358,6 +2371,7 @@ a{color:var(--main)}
       window.Livesify.sendRoomMessage = sendRoomMessage;
       window.Livesify.logGift = logGift;
       window.Livesify.openLogin = openLogin;
+      window.Livesify.requireAuth = requireAuth;
     }
     const bb = $("#bioBtn");
     if (bb) bb.addEventListener("click", async () => {
