@@ -3280,8 +3280,11 @@ a{color:var(--main)}
     const front = camFacing === "user";
     const pv = $("#hostPreview");
     if (pv) pv.classList.toggle("mirror", front);
+    // Owner-view only: the host watching their own room via the local stream.
+    // Viewers' #roomVideo is managed by the subscribe/metadata path above —
+    // touching it here would wipe the mirrored class on every update.
     const rv = $("#roomVideo");
-    if (rv) rv.classList.toggle("mirror", front && !!hostRoom && viewingId === hostLocalId);
+    if (rv && hostRoom && viewingId === hostLocalId) rv.classList.toggle("mirror", front);
   }
 
   // Camera-facing signal: the publisher tags their participant metadata, so
