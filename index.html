@@ -1153,6 +1153,11 @@ a{color:var(--main)}
     }
     function releaseBack() {
       if (!backPushed) return;
+      // Nested popup (receipt over Revenue Center): while another popup still
+      // covers the screen, KEEP the history entry. Only step back when the
+      // LAST popup closes — otherwise the back-step closes everything and
+      // kicks the user out of the Revenue Center.
+      if (anyPopupOpen()) return;
       backPushed = false;
       try { if (window.history.state && window.history.state.popup) window.history.back(); } catch (e) {}
     }
@@ -2839,13 +2844,18 @@ a{color:var(--main)}
     document.addEventListener("click", function (e) {
       var t = e.target;
       if (!t || !t.getAttribute) return;
-      if (t.id === "earnOpen") { openEarnings(earnRoomId); return; }
-      if (t.id === "adminOpen") {
+      // Rowcard taps often land on nested spans (label / › chevron), not the
+      // row div itself — resolve upward so one tap always opens.
+      var hit = function (id) { return t.id === id || (t.closest && t.closest("#" + id)); };
+      if (hit("earnOpen")) { openEarnings(earnRoomId); return; }
+      if (hit("adminOpen")) {
         if (window.Livesify && window.Livesify.requireDeveloper && window.Livesify.requireDeveloper()) return;
         openAdmin(); return;
       }
       // Revenue Center tabs: Top-ups / Payouts / Leaders / Settings.
-      var at = t.getAttribute("data-atab");
+      // (The pending-count <b> badge is nested — resolve upward like the rows.)
+      var atEl = t.getAttribute("data-atab") ? t : (t.closest && t.closest("[data-atab]"));
+      var at = atEl && atEl.getAttribute("data-atab");
       if (at) {
         $all(".atab").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-atab") === at); });
         $all(".atabpage").forEach(function (p) { p.classList.toggle("on", p.id === "atab-" + at); });
