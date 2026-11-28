@@ -6,7 +6,7 @@
 <title>Livesify — Live Stream & Video Chat</title>
 <meta name="description" content="Livesify: watch live rooms, match 1-on-1, send gifts. Top-up in PHP via MariBank, GCash or Maya QR." />
 <style>
-/* Livesify — dark mobile live-stream theme (original CSS) */
+/* Livesify — Apple-style clean theme (iOS grouped lists, single-line rows). */
 :root{
   --main:#ffdd34;
   --btn:linear-gradient(90deg,#f51bd8,#f5841b);
@@ -15,36 +15,54 @@
   --card2:#1e1e28;
   --text:#fff;
   --muted:#9a9aad;
-  --line:rgba(255,255,255,.09);
+  --line:rgba(255,255,255,.08);
   --radius:14px;
+  --chev:#5b5b6b;
 }
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
-  font-family:system-ui,-apple-system,"Segoe UI",Roboto,Inter,sans-serif;}
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Inter,sans-serif;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 body{text-align:left}
 #phone{max-width:480px;margin:0 auto;min-height:100vh;background:var(--bg);
   border-left:1px solid var(--line);border-right:1px solid var(--line);
   display:flex;flex-direction:column;position:relative}
 /* header */
 .topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:.6rem;
-  padding:.7rem .9rem;background:rgba(11,11,16,.92);backdrop-filter:blur(8px);
+  padding:.7rem .9rem;background:rgba(11,11,16,.86);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
   border-bottom:1px solid var(--line)}
-.logo{display:flex;align-items:center;gap:.5rem;font-weight:800;font-size:1.05rem}
+.logo{display:flex;align-items:center;gap:.5rem;font-weight:800;font-size:1.05rem;letter-spacing:-.01em;flex-shrink:0}
 .logo-dot{width:26px;height:26px;border-radius:50%;background:var(--btn);
   display:inline-flex;align-items:center;justify-content:center;color:#fff;font-weight:900}
 .online{font-size:.75rem;color:var(--muted);white-space:nowrap}
 .topbar .sp{flex:1}
+#authBtn{max-width:8.5rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .iconbtn{background:var(--card2);border:1px solid var(--line);color:var(--text);
-  border-radius:10px;padding:.45rem .6rem;cursor:pointer;flex-shrink:0}
-.tokensbtn{background:var(--btn);border:none;color:#fff;font-weight:800;cursor:pointer;
-  border-radius:999px;padding:.5rem .9rem;line-height:1.15;flex-shrink:0}
+  border-radius:10px;padding:.45rem .6rem;cursor:pointer;flex-shrink:0;font-weight:600}
+.tokensbtn{background:var(--btn);border:none;color:#fff;font-weight:700;cursor:pointer;
+  border-radius:999px;padding:.5rem .9rem;line-height:1.15;flex-shrink:0;white-space:nowrap}
 /* tabs */
-main{flex:1;padding:.8rem .8rem 5.2rem}
+main{flex:1;padding:.8rem .8rem 10rem}
 .tabpage{display:none}
-.tabpage.on{display:block}
-.sec-title{font-weight:800;margin:.4rem .2rem .7rem;font-size:1.05rem}
-.sub{color:var(--muted);font-size:.85rem;margin:-.4rem .2rem .8rem}
+.tabpage.on{display:block;animation:fadein .18s ease}
+@keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.sec-title{font-weight:800;margin:.4rem .2rem .7rem;font-size:1.25rem;letter-spacing:-.02em}
+/* iOS-style small group headers (Mine tab) */
+#page-mine .sec-title{font-size:.8rem;font-weight:600;text-transform:uppercase;letter-spacing:.02em;color:var(--muted);margin:1.1rem .4rem .45rem}
+/* iOS grouped table */
+.list{display:flex;flex-direction:column;gap:0;background:var(--card);border:1px solid var(--line);
+  border-radius:var(--radius);overflow:hidden}
+.list .rowcard{background:none;border:none;border-radius:0;padding:.72rem .9rem;display:flex;gap:.65rem;align-items:center;
+  border-bottom:1px solid var(--line)}
+.list .rowcard:last-child{border-bottom:none}
+.rowcard{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+  padding:.7rem .8rem;display:flex;gap:.6rem;align-items:center;min-width:0}
+.rowcard .avatar{width:38px;height:38px;font-size:.9rem}
+.rt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:.93rem}
+.rt .muted{font-weight:400}
+.chev{color:var(--chev);font-size:1.1rem;font-weight:600;flex-shrink:0;margin-left:.4rem}
 /* room grid */
+.sub{color:var(--muted);font-size:.85rem;margin:-.4rem .2rem .8rem}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
   overflow:hidden;cursor:pointer;position:relative}
@@ -60,20 +78,21 @@ main{flex:1;padding:.8rem .8rem 5.2rem}
 .viewers{position:absolute;bottom:.5rem;left:.5rem;z-index:2;font-size:.72rem;
   background:#000000aa;padding:.15rem .5rem;border-radius:999px}
 .cardbody{padding:.55rem .6rem}
-.hostname{font-weight:700;font-size:.9rem;display:flex;align-items:center;gap:.35rem}
+.hostname{font-weight:700;font-size:.9rem;display:flex;align-items:center;gap:.35rem;letter-spacing:-.01em}
 .meta{color:var(--muted);font-size:.75rem;margin-top:.15rem}
 /* filter chips */
 .chips{display:flex;gap:.45rem;flex-wrap:wrap;margin:.2rem .1rem .8rem}
 .chip{background:var(--card2);border:1px solid var(--line);color:var(--text);
-  border-radius:999px;padding:.35rem .75rem;font-size:.8rem;cursor:pointer}
+  border-radius:999px;padding:.35rem .75rem;font-size:.8rem;cursor:pointer;font-weight:600}
 .chip.on{background:var(--main);color:#111;border-color:var(--main);font-weight:800}
-/* bottom nav */
+/* bottom nav (iOS tab bar) */
 .tabbar{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;
-  z-index:40;display:flex;background:#101018;border-top:1px solid var(--line);padding:.4rem .2rem calc(.4rem + env(safe-area-inset-bottom))}
+  z-index:40;display:flex;background:rgba(16,16,24,.88);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  border-top:1px solid var(--line);padding:.4rem .2rem calc(.4rem + env(safe-area-inset-bottom))}
 .tabbar button{flex:1;background:none;border:none;color:var(--muted);font-size:.68rem;
-  cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:.15rem;padding:.35rem 0}
+  cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:.15rem;padding:.35rem 0;font-weight:500}
 .tabbar button .e{font-size:1.2rem}
-.tabbar button.on{color:var(--main)}
+.tabbar button.on{color:var(--main);font-weight:700}
 /* room overlay */
 .overlay{position:fixed;inset:0;z-index:60;display:flex;justify-content:center;background:#000000aa}
 .overlay[hidden]{display:none}
@@ -85,7 +104,11 @@ main{flex:1;padding:.8rem .8rem 5.2rem}
 .roomhead{display:flex;align-items:center;gap:.6rem;padding:.7rem .9rem;border-bottom:1px solid var(--line)}
 .avatar{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;
   font-weight:900;color:#111;background:var(--main);flex-shrink:0}
-.followbtn{margin-left:auto;background:var(--btn);border:none;color:#fff;font-weight:800;
+.list .avatar{width:32px;height:32px;border-radius:9px;font-size:.85rem}
+#page-mine>.rowcard>div:nth-child(2){flex:1;min-width:0}
+#mineName{font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mineSub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.followbtn{margin-left:auto;background:var(--btn);border:none;color:#fff;font-weight:700;
   border-radius:999px;padding:.45rem .9rem;cursor:pointer}
 .followbtn.off{background:var(--card2);border:1px solid var(--line);color:var(--text)}
 .chatlog{flex:1;overflow:auto;padding:.7rem .9rem;display:flex;flex-direction:column;gap:.4rem;min-height:140px}
@@ -99,27 +122,28 @@ main{flex:1;padding:.8rem .8rem 5.2rem}
 .gift{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:.4rem .6rem;
   font-size:.75rem;white-space:nowrap;cursor:pointer;color:var(--text)}
 .gift b{color:var(--main)}
-/* wallet modal */
+/* wallet modal (iOS bottom sheet) */
 .modal{position:fixed;inset:0;z-index:70;display:flex;align-items:flex-end;justify-content:center;background:#000000aa}
 .modal[hidden]{display:none}
 .mbox{width:100%;max-width:480px;background:#15151f;border-radius:18px 18px 0 0;
-  border:1px solid var(--line);max-height:88vh;overflow:auto;padding:1rem}
-.mbox h2{margin:.1rem 0 .3rem;font-size:1.1rem}
+  border:1px solid var(--line);max-height:88vh;overflow:auto;padding:.6rem 1rem 1rem}
+.mbox::before{content:"";display:block;width:38px;height:5px;border-radius:3px;background:rgba(255,255,255,.18);margin:0 auto .7rem}
+.mbox h2{margin:.1rem 0 .3rem;font-size:1.1rem;letter-spacing:-.01em}
 .balance{background:var(--card2);border:1px solid var(--line);border-radius:12px;
   padding:.7rem;display:flex;align-items:center;gap:.6rem;margin:.6rem 0}
-.balance .n{font-size:1.3rem;font-weight:900;color:var(--main)}
+.balance .n{font-size:1.3rem;font-weight:800;color:var(--main)}
 .pkgs{display:grid;grid-template-columns:1fr 1fr 1fr;gap:.6rem;margin:.6rem 0}
 .pkg{background:var(--card2);border:2px solid var(--line);border-radius:12px;padding:.6rem .4rem;
   text-align:center;cursor:pointer;color:var(--text)}
 .pkg.on{border-color:var(--main)}
-.pkg .t{font-weight:900;color:var(--main)}
+.pkg .t{font-weight:800;color:var(--main)}
 .pkg .p{font-size:.8rem;color:var(--muted)}
 .pkg .off{font-size:.68rem;background:#ff2d78;color:#fff;border-radius:6px;padding:.1rem .3rem}
 .channels{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0}
-.paybtn{flex:1;min-width:120px;background:var(--btn);border:none;color:#fff;font-weight:800;
-  border-radius:12px;padding:.7rem;cursor:pointer}
+.paybtn{flex:1;min-width:120px;background:var(--btn);border:none;color:#fff;font-weight:700;
+  border-radius:12px;padding:.7rem;cursor:pointer;font-size:.95rem}
 .ghostbtn{flex:1;min-width:120px;background:var(--card2);border:1px solid var(--line);
-  color:var(--text);border-radius:12px;padding:.7rem;cursor:pointer}
+  color:var(--text);border-radius:12px;padding:.7rem;cursor:pointer;font-weight:600}
 .addrbox{background:#0d0d14;border:1px dashed var(--main);border-radius:10px;padding:.6rem;
   font-size:.8rem;margin:.5rem 0;word-break:break-all}
 .qr{width:150px;height:150px;margin:.5rem auto;background:
@@ -134,10 +158,11 @@ main{flex:1;padding:.8rem .8rem 5.2rem}
 .qrbox[hidden]{display:none}
 .qrbox-card{width:100%;max-width:340px;text-align:center}
 .qrbox-card img{width:100%;height:auto;background:#fff;border:6px solid #fff;border-radius:12px}
-/* go live */
-#goLiveFab{position:fixed;bottom:calc(64px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);
-  z-index:45;background:var(--btn);border:none;color:#fff;font-weight:800;font-size:.9rem;
-  border-radius:999px;padding:.6rem 1.3rem;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.5)}
+/* go live: bottom toolbar button (never covers content mid-scroll) */
+#goLiveFab{position:fixed;bottom:calc(70px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);
+  width:min(448px,calc(100% - 2rem));z-index:45;background:var(--btn);border:none;color:#fff;
+  font-weight:700;font-size:1rem;border-radius:14px;padding:.85rem;cursor:pointer;
+  box-shadow:0 6px 20px rgba(0,0,0,.45)}
 /* wallet custom amount */
 #walletModal input{background:var(--card2);border:1px solid var(--line);
   color:var(--text);border-radius:10px;padding:.6rem .7rem;font-size:.9rem}
@@ -147,15 +172,13 @@ main{flex:1;padding:.8rem .8rem 5.2rem}
   color:var(--text);border-radius:10px;padding:.6rem .8rem;margin:.25rem 0;font-size:.95rem}
 #roomVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #roomVideo[hidden]{display:none}
-.hrow{display:flex;justify-content:space-between;font-size:.8rem;padding:.45rem .1rem;border-bottom:1px solid var(--line)}
+.hrow{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.85rem;padding:.6rem .1rem;border-bottom:1px solid var(--line)}
+.hrow:last-child{border-bottom:none}
+#histList{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:.2rem .8rem}
 .muted{color:var(--muted);font-size:.8rem}
-.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:99;
+.toast{position:fixed;left:50%;bottom:160px;transform:translateX(-50%);z-index:99;
   background:#000;border:1px solid var(--main);color:#fff;padding:.6rem 1rem;border-radius:999px;
   font-size:.85rem;max-width:90vw}
-.list{display:flex;flex-direction:column;gap:.55rem}
-.rowcard{background:var(--card);border:1px solid var(--line);border-radius:12px;
-  padding:.65rem .75rem;display:flex;gap:.6rem;align-items:center}
-.rowcard .avatar{width:38px;height:38px;font-size:.9rem}
 .btnrow{display:flex;gap:.5rem;margin:.6rem 0;flex-wrap:wrap}
 .disclaimer{font-size:.72rem;color:var(--muted);margin-top:.7rem;line-height:1.5}
 a{color:var(--main)}
@@ -170,6 +193,14 @@ a{color:var(--main)}
 #earnTxs .hrow,#admOrders .hrow,#admWds .hrow{align-items:center;gap:.5rem}
 #earnTxs .hrow b,#admOrders .hrow b,#admWds .hrow b{font-size:.82rem}
 @media(min-width:700px){.cover{height:180px}}
+@media(max-width:400px){
+  .topbar{gap:.35rem;padding:.7rem .5rem}
+  .logo{font-size:.9rem;gap:.35rem}
+  .logo-dot{width:22px;height:22px;font-size:.8rem}
+  .tokensbtn{padding:.45rem .55rem;font-size:.78rem}
+  .iconbtn{padding:.4rem .45rem}
+  #authBtn{max-width:6.5rem;font-size:.82rem}
+}
 
 </style>
 </head>
@@ -231,14 +262,14 @@ a{color:var(--main)}
       <div id="histList"></div>
       <div class="sec-title" style="font-size:.95rem;margin-top:1rem">More</div>
       <div class="list">
-        <div class="rowcard">🎒 Backpack <span class="muted">· gifts & effects</span></div>
-        <div class="rowcard">🔒 Biometric lock <span class="muted">· fingerprint / face</span><span style="margin-left:auto"></span><button class="iconbtn" id="bioBtn" type="button">Set up ›</button></div>
-        <div class="rowcard" id="earnOpen" style="cursor:pointer">💰 Host Earnings <span class="muted">· payouts & history</span></div>
-        <div class="rowcard" id="adminOpen" hidden style="cursor:pointer">📊 Revenue Center <span class="muted">· developer only: orders, payouts, split</span></div>
-        <div class="rowcard">🏆 Rank <span class="muted">· charm / contribution</span></div>
-        <div class="rowcard">💎 Wealth Level <span class="muted">· 1 coin = 1 exp</span></div>
-        <div class="rowcard">🕘 History <span class="muted">· watched rooms</span></div>
-        <div class="rowcard">⚙️ Settings <span class="muted">· privacy, about</span></div>
+        <div class="rowcard"><span class="rt">🎒 Backpack <span class="muted">· gifts & effects</span></span><span class="chev">›</span></div>
+        <div class="rowcard"><span class="rt">🔒 Biometric lock <span class="muted">· fingerprint / face</span></span><button class="iconbtn" id="bioBtn" type="button">Set up ›</button></div>
+        <div class="rowcard" id="earnOpen" style="cursor:pointer"><span class="rt">💰 Host Earnings <span class="muted">· payouts & history</span></span><span class="chev">›</span></div>
+        <div class="rowcard" id="adminOpen" hidden style="cursor:pointer"><span class="rt">📊 Revenue Center <span class="muted">· orders, payouts, split</span></span><span class="chev">›</span></div>
+        <div class="rowcard"><span class="rt">🏆 Rank <span class="muted">· charm / contribution</span></span><span class="chev">›</span></div>
+        <div class="rowcard"><span class="rt">💎 Wealth Level <span class="muted">· 1 coin = 1 exp</span></span><span class="chev">›</span></div>
+        <div class="rowcard"><span class="rt">🕘 History <span class="muted">· watched rooms</span></span><span class="chev">›</span></div>
+        <div class="rowcard"><span class="rt">⚙️ Settings <span class="muted">· privacy, about</span></span><span class="chev">›</span></div>
       </div>
       <div class="disclaimer">Independent live-stream client. Not affiliated with ELive. · v28Nov</div>
       <div class="muted" id="diagLine" style="font-size:.72rem;margin-top:.4rem">status: starting…</div>
