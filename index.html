@@ -241,6 +241,7 @@ a{color:var(--main)}
         <div class="rowcard">⚙️ Settings <span class="muted">· privacy, about</span></div>
       </div>
       <div class="disclaimer">Independent live-stream client. Not affiliated with ELive. · v28Nov</div>
+      <div class="muted" id="diagLine" style="font-size:.72rem;margin-top:.4rem">status: starting…</div>
     </section>
   </main>
 
@@ -2207,7 +2208,7 @@ a{color:var(--main)}
 })();
 
 </script>
-<script type="module">>
+<script type="module">
 // Livesify live streaming (LiveKit). The API SECRET never touches this file —
 // browsers only ever hold short-lived tokens minted by supabase/functions/livekit-token.
 (function () {
@@ -3184,7 +3185,33 @@ a{color:var(--main)}
     refreshBioBtn();
     updateMirror(); // default = front camera → mirrored preview
     if (bioEnrolled()) { const l = $("#bioLock"); if (l) l.hidden = false; }
+    // One-line status for remote debugging (Mine tab, bottom).
+    try {
+      const d = $("#diagLine");
+      if (d) {
+        const c = cfg();
+        d.textContent = "status: app v28Nov · backend " + (backendReady() ? "ON (" + (c.url || "").replace("https://", "").split(".")[0] + ")" : "OFF — config missing/disabled")
+          + (window.__bootError ? " · ERROR: " + window.__bootError : "");
+      }
+    } catch (e) {}
   }
+
+  // Surface the first script/import failure on-screen (Mine tab status line).
+  window.addEventListener("error", (e) => {
+    try {
+      if (!window.__bootError) window.__bootError = String((e && e.message) || "script error").slice(0, 140);
+      const d = document.querySelector("#diagLine");
+      if (d) d.textContent += " · ERROR: " + window.__bootError;
+    } catch (x) {}
+  });
+  window.addEventListener("unhandledrejection", (e) => {
+    try {
+      const m = String((e && e.reason && (e.reason.message || e.reason)) || "async error").slice(0, 140);
+      if (!window.__bootError) window.__bootError = m;
+      const d = document.querySelector("#diagLine");
+      if (d && d.textContent.indexOf(m) < 0) d.textContent += " · ASYNC: " + m;
+    } catch (x) {}
+  });
 
   if (document.readyState !== "loading") boot();
   else document.addEventListener("DOMContentLoaded", boot);
