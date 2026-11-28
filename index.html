@@ -775,6 +775,19 @@ a{color:var(--main)}
     const ph0 = $("#roomPlaceholder");
     if (ph0 && ph0.dataset.orig) { ph0.innerHTML = ph0.dataset.orig; delete ph0.dataset.orig; }
     const gr = $("#giftRow"); gr.innerHTML = "";
+    // 🧪 Demo mode (developer only): gifts cost demo coins and are NOT counted.
+    let demoNote = null;
+    try {
+      const dev = !!(window.Livesify && window.Livesify.isDeveloper && window.Livesify.isDeveloper());
+      const dm = window.Revenue && window.Revenue.demo ? window.Revenue.demo() : null;
+      if (dev && dm && dm.on && !mine) {
+        demoNote = document.createElement("div");
+        demoNote.id = "demoGiftNote";
+        demoNote.className = "addrbox";
+        demoNote.innerHTML = "🧪 <b>Demo mode ON — 🧪" + dm.remaining + " demo left.</b> Your gifts are free test coins: the host gets ₱0, and they vanish if you turn demo OFF.";
+        gr.appendChild(demoNote);
+      }
+    } catch (e) {}
     GIFTS.forEach(g => {
       const b = document.createElement("button"); b.className = "gift";
       b.innerHTML = g.name + " <b>" + g.cost + "🪙</b>";
@@ -787,8 +800,20 @@ a{color:var(--main)}
           const r = window.Revenue.sendGift(currentRoom, g, 1);
           if (!r.ok) {
             if (r.error === "insufficient_balance") { openWallet(); toast("Not enough coins — top up first"); }
+            else if (r.error === "demo_empty") { toast("Demo coins empty — turn demo OFF to gift real coins, or ON again for fresh 🧪1500"); }
             else toast("Gift failed: " + r.error);
             return;
+          }
+          if (r.demo) {
+            addChat("You", "sent 🧪 Demo " + g.name + " to " + h.name + " (demo — hindi counted sa earnings)");
+            toast("Sent 🧪 Demo " + g.name + " (not counted)");
+            try {
+              const dm2 = window.Revenue.demo();
+              const dn = $("#demoGiftNote");
+              if (dn) dn.innerHTML = "🧪 <b>Demo mode ON — 🧪" + dm2.remaining + " demo left.</b> Your gifts are free test coins: the host gets ₱0, and they vanish if you turn demo OFF.";
+            } catch (e) {}
+            updateRail(h.id);
+            return; // demo gifts skip server gift_logs + wallet mirror (worth ₱0)
           }
           addChat("You", "sent " + g.name + " to " + h.name + " 🎉");
           toast("Sent " + g.name);
@@ -1710,14 +1735,25 @@ a{color:var(--main)}
     clearTimeout(el._t); el._t = setTimeout(function () { el.hidden = true; }, 2600);
   }
 
+  // Demo coins (developer testing): NOT real money. A separate 1500-coin
+  // allowance the developer can gift to hosts. Demo gifts cost nothing,
+  // credit nobody (gross/host/dev all ₱0), never touch lots or the wallet,
+  // and vanish (reversed) the moment demo mode is turned OFF.
+  var DEMO_GRANT = 1500;
   function blankStore() {
     return {
       config: { hostPct: 50, devPct: 50, minWithdrawal: 50000, fee: 0 },
       configHist: [],
-      lots: [], gifts: [], cons: [], hled: [], dled: [], wds: [], audit: []
+      lots: [], gifts: [], cons: [], hled: [], dled: [], wds: [], audit: [],
+      demo: { on: false, remaining: 0 }
     };
   }
-  function getStore() { var s = load(RKEY, null); return s && s.config ? s : blankStore(); }
+  function getStore() {
+    var s = load(RKEY, null);
+    if (!(s && s.config)) return blankStore();
+    if (!s.demo) s.demo = { on: false, remaining: 0 }; // pre-demo stores
+    return s;
+  }
   function putStore(s) { save(RKEY, s); }
   function getOrders() { return load(OKEY, []); }
   function putOrders(o) { save(OKEY, o); }
@@ -1816,6 +1852,55 @@ a{color:var(--main)}
     return { dup: false, tx: g };
   }
 
+  function coreSendDemoGift(s, p) {
+    var i, g;
+    if (!p.key) throw err("idempotency_required");
+    for (i = 0; i < s.gifts.length; i++) if (s.gifts[i].key === p.key) return { dup: true, tx: s.gifts[i] };
+    var unit = GIFT_COSTS[p.giftId];
+    if (!unit) throw err("unknown_gift");
+    var qty = Math.max(1, Math.round(p.qty || 1));
+    var need = unit * qty;
+    if (!s.demo || !s.demo.on) throw err("demo_off");
+    if (s.demo.remaining < need) throw err("demo_empty");
+    s.demo.remaining -= need;
+    var now = new Date().toISOString();
+    g = {
+      id: uuid(), key: p.key, sender: p.sender || "local", room: p.room, giftId: p.giftId,
+      giftName: p.giftName || p.giftId, qty: qty, tokens: need,
+      gross: 0, host: 0, dev: 0, demo: true,
+      hostPct: activeCfg(s).hostPct, devPct: activeCfg(s).devPct,
+      status: "completed", at: now, reversedAt: null, reason: ""
+    };
+    s.gifts.push(g);
+    // Deliberately NO hled/dled entries: demo gifts are worth exactly ₱0 to
+    // everyone, so host Available/Lifetime, payouts and the leaderboard can
+    // never include them — even if the host ends live with demo ON.
+    s.audit.push({ actor: p.sender || "local", action: "gift.demo", entity: g.id, at: now });
+    return { dup: false, tx: g };
+  }
+
+  // Demo toggle. ON grants a fresh 1500 (test money, not real coins).
+  // OFF reverses every completed demo gift (hosts see them vanish) and zeroes
+  // the balance. Real gifts are never touched. Returns {reversed: n}.
+  function coreDemoSet(s, on) {
+    if (!s.demo) s.demo = { on: false, remaining: 0 };
+    var n = 0, i;
+    if (on) {
+      s.demo.on = true; s.demo.remaining = DEMO_GRANT;
+      s.audit.push({ actor: "admin", action: "demo.on", entity: "grant-" + DEMO_GRANT, at: new Date().toISOString() });
+    } else {
+      for (i = 0; i < s.gifts.length; i++) {
+        if (s.gifts[i].demo && s.gifts[i].status === "completed") {
+          coreReverse(s, s.gifts[i].id, "demo off");
+          n++;
+        }
+      }
+      s.demo.on = false; s.demo.remaining = 0;
+      s.audit.push({ actor: "admin", action: "demo.off", entity: "reversed-" + n, at: new Date().toISOString() });
+    }
+    return { reversed: n };
+  }
+
   function hostAvailable(s, room) {
     var t = 0, i;
     for (i = 0; i < s.hled.length; i++) if (s.hled[i].room === room) t += s.hled[i].amount;
@@ -1851,7 +1936,7 @@ a{color:var(--main)}
     var tokensBy = {};
     for (i = 0; i < s.gifts.length; i++) {
       var g = s.gifts[i];
-      if (g.status !== "completed") continue;
+      if (g.status !== "completed" || g.demo) continue; // demo coins never rank
       tokensBy[g.room] = (tokensBy[g.room] || 0) + g.tokens;
     }
     var rows = [];
@@ -2219,13 +2304,42 @@ a{color:var(--main)}
       return false;
     },
 
+    // Demo coins (developer testing): state + toggle. ON grants a fresh 1500;
+    // OFF reverses every demo gift ever sent (hosts see them vanish).
+    demo: function () {
+      var s = getStore();
+      return { on: !!(s.demo && s.demo.on), remaining: (s.demo && s.demo.remaining) || 0, grant: DEMO_GRANT };
+    },
+    setDemo: function (on) {
+      try {
+        var s = getStore();
+        var r = coreDemoSet(s, !!on);
+        putStore(s);
+        rerenderAdminIfOpen();
+        return { ok: true, reversed: r.reversed, demo: { on: !!(s.demo && s.demo.on), remaining: (s.demo && s.demo.remaining) || 0 } };
+      } catch (e) { return { ok: false, error: e.code || "demo_failed" }; }
+    },
+
     // Gift send (viewer side). Returns {ok, tx} or {ok:false, error}.
+    // Developer with demo mode ON sends DEMO gifts: free test coins that
+    // credit nobody, skip the wallet + server mirror, and can be reverted.
     sendGift: function (room, gift, qty, key) {
       key = key || uuid();
       if (inflight[key]) return { ok: false, error: "busy" };
       inflight[key] = true;
       try {
         var s = getStore();
+        var isDev = false;
+        try { isDev = !!(window.Livesify && window.Livesify.isDeveloper && window.Livesify.isDeveloper()); } catch (e) {}
+        if (s.demo && s.demo.on && isDev) {
+          var rd = coreSendDemoGift(s, {
+            key: key, sender: "local", room: room.id,
+            giftId: gift.id, giftName: gift.name, qty: qty || 1
+          });
+          putStore(s);
+          rerenderAdminIfOpen();
+          return { ok: true, tx: rd.tx, dup: rd.dup, demo: true, demoLeft: s.demo.remaining };
+        }
         var r = coreSendGift(s, {
           key: key, sender: "local", room: room.id,
           giftId: gift.id, giftName: gift.name, qty: qty || 1
@@ -2267,15 +2381,18 @@ a{color:var(--main)}
       catch (e) { return { hostPct: 50, devPct: 50 }; }
     },
     hostStats: function (roomId) {      var s = getStore(), i, t;
-      var gifts = 0, tokens = 0, gross = 0, host = 0;
+      var gifts = 0, tokens = 0, gross = 0, host = 0, demoGifts = 0, demoTokens = 0;
       for (i = 0; i < s.gifts.length; i++) {
         t = s.gifts[i];
-        if (t.room === roomId && t.status === "completed") { gifts++; tokens += t.tokens; gross += t.gross; host += t.host; }
+        if (t.room !== roomId || t.status !== "completed") continue;
+        if (t.demo) { demoGifts++; demoTokens += t.tokens; continue; } // demo never counts
+        gifts++; tokens += t.tokens; gross += t.gross; host += t.host;
       }
       return {
         available: hostAvailable(s, roomId), pending: 0,
         lifetime: hostLifetime(s, roomId),
         gifts: gifts, tokens: tokens, gross: gross, host: host,
+        demoGifts: demoGifts, demoTokens: demoTokens,
         reserved: hostReserved(s, roomId)
       };
     },
@@ -2291,7 +2408,7 @@ a{color:var(--main)}
     },
     devStats: function (from, to) {
       var s = getStore(), i, t;
-      var o = { topups: 0, base: 0, bonus: 0, spent: 0, gross: 0, host: 0, dev: 0, gifts: 0, paid: 0, reserved: 0, pendingEarn: 0 };
+      var o = { topups: 0, base: 0, bonus: 0, spent: 0, gross: 0, host: 0, dev: 0, gifts: 0, paid: 0, reserved: 0, pendingEarn: 0, demoGifts: 0, demoSpent: 0 };
       s.lots.forEach(function (l) {
         var at = new Date(l.at).getTime();
         if (from && at < from) return; if (to && at > to) return;
@@ -2301,6 +2418,7 @@ a{color:var(--main)}
         var at = new Date(g.at).getTime();
         if (from && at < from) return; if (to && at > to) return;
         if (g.status !== "completed") return;
+        if (g.demo) { o.demoGifts++; o.demoSpent += g.tokens; return; } // test money, not revenue
         o.gifts++; o.spent += g.tokens; o.gross += g.gross; o.host += g.host; o.dev += g.dev;
       });
       s.wds.forEach(function (w) {
@@ -2511,6 +2629,47 @@ a{color:var(--main)}
         rows = leaderboardRows(s);
         assert(rows.length === 1 && rows[0].room === "room-small", "paid host stays off");
       });
+      T("K: demo gift costs demo balance, credits nobody", function (s) {
+        coreDemoSet(s, true);
+        assert(s.demo.on && s.demo.remaining === 1500, "granted 1500");
+        var r = coreSendDemoGift(s, { key: "k1", sender: "local", room: "r", giftId: "g4", giftName: "Coffee", qty: 1 }); // 80
+        assert(r.tx.demo && r.tx.gross === 0 && r.tx.host === 0 && r.tx.dev === 0, "worth zero");
+        assert(s.demo.remaining === 1420, "demo balance down, got " + s.demo.remaining);
+        assert(hostAvailable(s, "r") === 0, "host earns nothing");
+        assert(lotBalance(s, "local") === 0, "no lots touched");
+        var gifts = 0, tokens = 0;
+        s.gifts.forEach(function (t) { if (t.room === "r" && t.status === "completed" && !t.demo) { gifts++; tokens += t.tokens; } });
+        assert(gifts === 0 && tokens === 0, "host sums exclude demo");
+        var threw = false;
+        try { coreSendDemoGift(s, { key: "k2", sender: "u", room: "r", giftId: "g8", qty: 1 }); } // 1600 > 1420
+        catch (e) { threw = e.code === "demo_empty"; }
+        assert(threw, "demo_empty when over balance");
+      });
+      T("L: demo OFF reverses demo gifts only, zeroes balance", function (s) {
+        lot(s, 2000, 32, 0);
+        coreDemoSet(s, true);
+        var rd = coreSendDemoGift(s, { key: "l1", sender: "u", room: "r", giftId: "g1", qty: 1 });
+        var rr = coreSendGift(s, { key: "l2", sender: "u", room: "r", giftId: "g1", qty: 1 });
+        assert(hostAvailable(s, "r") > 0, "real gift earned");
+        var off = coreDemoSet(s, false);
+        assert(off.reversed === 1, "one demo reversed");
+        assert(s.demo.on === false && s.demo.remaining === 0, "demo zeroed");
+        assert(s.gifts.filter(function (g) { return g.id === rd.tx.id; })[0].status === "reversed", "demo marked reversed");
+        assert(s.gifts.filter(function (g) { return g.id === rr.tx.id; })[0].status === "completed", "real untouched");
+        assert(lotBalance(s, "u") === 24, "real lots intact (32-8)");
+      });
+      T("M: leaderboard + hostStats ignore demo", function (s) {
+        coreDemoSet(s, true);
+        coreSendDemoGift(s, { key: "m1", sender: "u", room: "room-demo", giftId: "g7", qty: 1 }); // 800 demo
+        var rows = leaderboardRows(s);
+        assert(rows.length === 0, "demo-only room never ranks, got " + rows.length);
+        var dg = 0, dt = 0, g = 0;
+        s.gifts.forEach(function (t) {
+          if (t.room !== "room-demo" || t.status !== "completed") return;
+          if (t.demo) { dg++; dt += t.tokens; } else g++;
+        });
+        assert(dg === 1 && dt === 800 && g === 0, "demo split counted");
+      });
       return out;
     }
   };
@@ -2581,6 +2740,8 @@ a{color:var(--main)}
       '<label class="muted">Fee ₱ <input id="cfgFee" inputmode="decimal" style="width:6rem"></label>' +
       '<button class="paybtn" id="cfgSave" type="button">Save</button></div>' +
       '<div class="muted" id="cfgMsg"></div>' +
+      '<div class="sec-title" style="font-size:.9rem">🧪 Demo coins (testing)</div>' +
+      '<div id="demoBox"></div>' +
       "</div>" +
       "</div></div>";
     document.body.appendChild(wrap);
@@ -2681,18 +2842,21 @@ a{color:var(--main)}
     var st = api.hostStats(earnRoomId);
     var txs = api.hostTxs(earnRoomId, b.from, b.to);
     var fTokens = 0, fGross = 0, fHost = 0;
-    txs.forEach(function (t) { if (t.status === "completed") { fTokens += t.tokens; fGross += t.gross; fHost += t.host; } });
+    txs.forEach(function (t) { if (t.status === "completed" && !t.demo) { fTokens += t.tokens; fGross += t.gross; fHost += t.host; } });
     $("#earnStats").innerHTML =
       stat(fmtPeso(st.available), "Available") + stat(fmtPeso(st.pending), "Pending") +
       stat(fmtPeso(st.lifetime), "Lifetime") + stat(st.gifts, "Gifts") +
       stat(st.tokens, "Coins received") + stat(fmtPeso(fGross), "Gift value (range)") +
-      stat(fmtPeso(fHost), "My share (range)") + stat(fmtPeso(st.reserved), "Reserved");
+      stat(fmtPeso(fHost), "My share (range)") + stat(fmtPeso(st.reserved), "Reserved") +
+      (st.demoGifts ? stat(st.demoTokens, "🧪 Demo coins (not counted)") : "");
     $("#earnCustom").hidden = rangeState.host !== "custom";
-    var h = "";
-    if (!txs.length) h = '<div class="muted">No earnings yet — gifts sent to this room will appear here with full math.</div>';
+    var h = '<div class="addrbox">🧪 <b>Demo gifts, explained:</b> gifts tagged <b>🧪 DEMO</b> are free test coins from the developer — they add <b>₱0</b> to your Available and Lifetime, never count toward payouts, and disappear automatically if the developer turns demo mode OFF (even in the middle of your live). If demo is still ON when you end live, those gifts still count as ₱0. Real gifts are never affected.</div>';
+    if (!txs.length) h += '<div class="muted">No earnings yet — gifts sent to this room will appear here with full math.</div>';
     else txs.slice(0, 60).forEach(function (t) {
-      h += '<div class="hrow"><span><b>' + esc(t.giftName) + " ×" + t.qty + "</b> · " + t.tokens + " coins<br><span class='muted'>" +
-        new Date(t.at).toLocaleString() + " · value " + fmtPeso(t.gross) + " × " + t.hostPct + "% = <b>" + fmtPeso(t.host) + "</b> · " + esc(t.status) + "</span></span>" +
+      var demoTag = t.demo ? " <b style='color:var(--main)'>🧪 DEMO · not counted</b>" : "";
+      var revTag = t.status === "reversed" ? " · <b>reversed" + (t.reason ? " (" + esc(t.reason) + ")" : "") + "</b>" : "";
+      h += '<div class="hrow"><span><b>' + esc(t.giftName) + " ×" + t.qty + "</b> · " + t.tokens + " coins" + demoTag + "<br><span class='muted'>" +
+        new Date(t.at).toLocaleString() + " · value " + fmtPeso(t.gross) + " × " + t.hostPct + "% = <b>" + fmtPeso(t.host) + "</b> · " + esc(t.status) + revTag + "</span></span>" +
         "<b style='color:var(--main)'>" + fmtPeso(t.host) + "</b></div>";
     });
     $("#earnTxs").innerHTML = h;
@@ -2838,6 +3002,18 @@ a{color:var(--main)}
     $("#cfgHost").value = cfg.hostPct;
     $("#cfgMin").value = (cfg.minWithdrawal / 100).toFixed(2);
     $("#cfgFee").value = (cfg.fee / 100).toFixed(2);
+    // 🧪 Demo coins panel: state-driven so it always shows the truth.
+    try {
+      var dm = api.demo(), dh;
+      if (dm.on) {
+        dh = '<div class="ocard"><div class="oinfo">Status: <b style="color:var(--main)">ON — 🧪' + dm.remaining + " demo left</b><br><span class='muted'>Your gifts cost demo coins (free) and are NEVER counted in host earnings or payouts. Turning OFF instantly removes every demo gift you sent. If left ON when a host ends live, demo gifts still count as ₱0.</span></div>" +
+          "<div class='obtns'><button class='ghostbtn' data-demo='off' type='button'>Turn OFF + remove sent demo gifts</button></div></div>";
+      } else {
+        dh = '<div class="ocard"><div class="oinfo">Status: <b>OFF</b><br><span class=\'muted\'>Turn ON to get a fresh 1500 demo coins for testing gifts on hosts. Demo gifts are free, worth ₱0 to everyone, and vanish when you turn this OFF.</span></div>' +
+          "<div class='obtns'><button class='approvebtn' data-demo='on' type='button'>Turn ON + grant 1500 demo</button></div></div>";
+      }
+      var dbEl = $("#demoBox"); if (dbEl) dbEl.innerHTML = dh;
+    } catch (e) {}
   }
 
   function bindGlobal() {
@@ -2943,6 +3119,19 @@ a{color:var(--main)}
         $("#cfgMsg").textContent = c.ok
           ? "Saved — applies to future gifts only. Past rows keep their original split."
           : "Save failed: percentages must total exactly 100 (host 0–100).";
+        renderAdmin(); return;
+      }
+      // 🧪 Demo coins toggle (developer only — this whole Center already is).
+      var dmBtn = (t.getAttribute && t.getAttribute("data-demo")) ? t.getAttribute("data-demo") : (t.closest && t.closest("[data-demo]") && t.closest("[data-demo]").getAttribute("data-demo"));
+      if (dmBtn === "on") {
+        var don = api.setDemo(true);
+        toast(don.ok ? "Demo ON — 🧪1500 granted. Your gifts are now demo (not counted)" : "Demo failed: " + don.error);
+        renderAdmin(); return;
+      }
+      if (dmBtn === "off") {
+        if (!confirm("Turn demo OFF? Every demo gift you sent will disappear from hosts immediately.")) return;
+        var doff = api.setDemo(false);
+        toast(doff.ok ? ("Demo OFF — removed " + doff.reversed + " demo gift(s) from hosts") : "Demo failed: " + doff.error);
         renderAdmin(); return;
       }
       if (t.id === "csvBtn") { var bb = rangeBounds("admin"); api.exportCSV(bb.from, bb.to); return; }
