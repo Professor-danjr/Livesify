@@ -836,7 +836,7 @@ a{color:var(--main)}
       '<div class="addrbox">AMOUNT<br><b>' + activePkg.price + ' → 🪙' + activePkg.tokens + ' coins</b><br><br>METHOD<br><b>' + mTitle + '</b><br><br>Reference: <b>' + pkgRef + '</b></div>' +
       '<div class="btnrow"><button class="ghostbtn" id="saveQrBtn" type="button">SAVE QR CODE</button>' +
       '<button class="paybtn" id="paidBtn" type="button">I HAVE PAID</button></div>' +
-      '<div class="disclaimer">Manual flow: scan the QR with your bank/e-wallet app and complete the transfer, then tap "I HAVE PAID". Your order is recorded and coins are credited after we verify the payment.</div>';
+      '<div class="disclaimer">Scan the QR with your bank/e-wallet app and complete the transfer, then tap "I HAVE PAID". Your order is recorded and coins are credited after we verify the payment.</div>';
     $("#saveQrBtn").addEventListener("click", async () => {
       const m = activeMethod();
       // Framed previews (e.g. the Perchance editor) sandbox downloads, so show
