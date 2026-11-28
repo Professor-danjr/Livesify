@@ -1119,13 +1119,45 @@ a{color:var(--main)}
     for (i = 0; i < s.hled.length; i++) if (s.hled[i].room === room && s.hled[i].kind === "earn") t += s.hled[i].amount;
     return t;
   }
-  function hostReserved(s, room) {
-    var t = 0, i, w;
-    for (i = 0; i < s.wds.length; i++) {
-      w = s.wds[i];
-      if (w.room === room && w.status === "requested") t += w.gross;
+ function hostReserved(s, room) {
+   var t = 0, i, w;
+   for (i = 0; i < s.wds.length; i++) {
+     w = s.wds[i];
+     if (w.room === room && w.status === "requested") t += w.gross;
+   }
+   return t;
+ }
+  // Leaderboard core: one row per room, withdrawable balance = SUM(ledger).
+  // Withdrawals reserve/consume balance, so a host slides down and then drops
+  // off the top (filtered available > 0) automatically once they withdraw.
+  function leaderboardRows(s) {
+    var byRoom = {}, i, e, r, k;
+    for (i = 0; i < s.hled.length; i++) {
+      e = s.hled[i];
+      r = byRoom[e.room];
+      if (!r) r = byRoom[e.room] = { room: e.room, available: 0, lifetime: 0, gifts: 0, lastAt: 0 };
+      r.available += e.amount;
+      if (e.kind === "earn") { r.lifetime += e.amount; r.gifts++; }
+      var t = new Date(e.at || Date.now()).getTime();
+      if (t > r.lastAt) r.lastAt = t;
     }
-    return t;
+    var tokensBy = {};
+    for (i = 0; i < s.gifts.length; i++) {
+      var g = s.gifts[i];
+      if (g.status !== "completed") continue;
+      tokensBy[g.room] = (tokensBy[g.room] || 0) + g.tokens;
+    }
+    var rows = [];
+    for (k in byRoom) if (Object.prototype.hasOwnProperty.call(byRoom, k)) {
+      r = byRoom[k];
+      r.tokens = tokensBy[k] || 0;
+      rows.push(r);
+    }
+    rows = rows.filter(function (x) { return x.available > 0; });
+    rows.sort(function (a, b) {
+      return (b.available - a.available) || (b.lifetime - a.lifetime) || (b.lastAt - a.lastAt);
+    });
+    return rows;
   }
 
   function coreRequestWd(s, p) {
@@ -1327,6 +1359,15 @@ a{color:var(--main)}
     // ---- Shared approval queue (Supabase; developer only) ----
     serverOrders: function () { return serverOrders.slice(); },
     serverName: function (uid) { return serverNames[uid] || String(uid || "").slice(0, 8); },
+    // Host earnings leaderboard: local keeps working offline; server mode reads
+    // the shared ledger so every host is ranked by withdrawable balance.
+    hostLeaderboard: function () { return leaderboardRows(getStore()); },
+    serverLeaderboard: function () { return serverEarn.slice(); },
+    serverLeaderName: function (row) {
+      if (row.hostId && serverEarnNames[row.hostId]) return serverEarnNames[row.hostId];
+      return row.room;
+    },
+    refreshServerLeaderboard: function () { return refreshServerLeaderboard(); },
     useServerOrders: function () {
       try {
         return !!(window.Livesify && window.Livesify.backendOn && window.Livesify.backendOn() &&
@@ -1426,6 +1467,7 @@ a{color:var(--main)}
           var w = walletGet(); w.tokens -= r.tx.tokens; walletSet(w);
           histPush("Gift " + gift.name + " to " + room.name, "-" + r.tx.tokens);
         }
+        rerenderAdminIfOpen();
         return { ok: true, tx: r.tx, dup: r.dup };
       } catch (e) {
         return { ok: false, error: e.code || "gift_failed" };
@@ -1441,6 +1483,7 @@ a{color:var(--main)}
         putStore(s);
         var w = walletGet(); w.tokens += g.tokens; walletSet(w);
         histPush("Gift reversed (" + g.giftName + ")", "+" + g.tokens);
+        rerenderAdminIfOpen();
         return { ok: true, tx: g };
       } catch (e) { return { ok: false, error: e.code || "reverse_failed" }; }
     },
@@ -1499,6 +1542,7 @@ a{color:var(--main)}
         var s = getStore();
         var r = coreRequestWd(s, { key: uuid(), room: roomId, gross: Math.round(grossCentavos), method: method, account: account });
         putStore(s);
+        rerenderAdminIfOpen();
         return { ok: true, wd: r.wd };
       } catch (e) { return { ok: false, error: e.code || "withdraw_failed", extra: e.extra }; }
     },
@@ -1507,6 +1551,7 @@ a{color:var(--main)}
         var s = getStore();
         var w = coreDecideWd(s, id, !!approve, ref);
         putStore(s);
+        rerenderAdminIfOpen();
         return { ok: true, wd: w };
       } catch (e) { return { ok: false, error: e.code || "decide_failed" }; }
     },
@@ -1673,6 +1718,22 @@ a{color:var(--main)}
         var g2 = coreReverse(s, r.tx.id, "again");
         assert(g2.status === "reversed", "idempotent");
       });
+      T("J: leaderboard — biggest on top, withdraw drops off", function (s) {
+        coreSetConfig(s, 50, { minWithdrawal: 100, fee: 0 }, "admin");
+        lot(s, 200000, 3200, 0);
+        coreSendGift(s, { key: "j1", sender: "u", room: "room-small", giftId: "g1", qty: 1 });
+        coreSendGift(s, { key: "j2", sender: "u", room: "room-big", giftId: "g7", qty: 1 });
+        var rows = leaderboardRows(s);
+        assert(rows.length === 2, "two hosts ranked");
+        assert(rows[0].room === "room-big", "biggest on top");
+        var big = hostAvailable(s, "room-big");
+        var w = coreRequestWd(s, { key: "jw", room: "room-big", gross: big, method: "M", account: "a" }).wd;
+        rows = leaderboardRows(s);
+        assert(rows.length === 1 && rows[0].room === "room-small", "withdrawn host drops off, small slides to top");
+        coreDecideWd(s, w.id, true, "REF");
+        rows = leaderboardRows(s);
+        assert(rows.length === 1 && rows[0].room === "room-small", "paid host stays off");
+      });
       return out;
     }
   };
@@ -1723,6 +1784,8 @@ a{color:var(--main)}
       '<div style="display:flex;align-items:center"><h2>📊 Revenue Center</h2><span style="flex:1"></span><button class="iconbtn" data-close="adminModal" type="button">✕</button></div>' +
       '<div class="muted">Developer area · <b id="admWho">—</b>. Demo ledger on this device — the same math runs server-side (Supabase functions) once wired, and only then is it financial truth. Gross − fees/taxes = net; fees &amp; expenses are tracked as separate ledger entries, never silently deducted.</div>' +
       '<div class="statgrid" id="admStats"></div>' +
+      '<div class="sec-title" style="font-size:.9rem">🏆 Host leaderboard — biggest withdrawable on top</div>' +
+      '<div class="muted">Sorted by withdrawable balance. A host slides down when others overtake them, and drops off the top automatically once they withdraw (balance → ₱0).</div><div class="btnrow"><span class="muted">Live ranking</span><button class="ghostbtn" id="srvLeaderRefresh" type="button">↻ Refresh leaders</button></div><div id="admLeaders"></div>' +
       '<div class="btnrow"><span class="muted">Range</span><span id="admRange"></span><span id="admCustom" hidden><input type="date" id="admFrom"> – <input type="date" id="admTo"></span>' +
       '<button class="ghostbtn" id="csvBtn" type="button">Export CSV</button></div>' +
       '<div class="sec-title" style="font-size:.9rem">Top-up orders (verify → credit)</div><div id="admOrders"></div>' +
@@ -1746,6 +1809,55 @@ a{color:var(--main)}
   var earnRoomId = "room-demo";
   // Shared server queue cache (developer Revenue Center).
   var serverOrders = [], serverNames = {};
+  // Shared server leaderboard cache (developer only): biggest withdrawable first.
+  var serverEarn = [], serverEarnNames = {}, serverEarnLoading = false;
+  function rerenderAdminIfOpen() {
+    try { if ($("#adminModal") && !$("#adminModal").hidden) renderAdmin(); } catch (e) {}
+  }
+  async function refreshServerLeaderboard() {
+    serverEarn = []; serverEarnLoading = true;
+    try {
+      var sb = await window.Livesify.getSB(), v, res, i, ids = [], seen = {};
+      // Preferred: the ranked view (needs host-leaderboard.sql run once).
+      try {
+        v = await sb.from("v_host_leaderboard").select("*").order("available_centavos", { ascending: false }).limit(50);
+      } catch (e) { v = { error: e }; }
+      if (v && !v.error && v.data) {
+        serverEarn = (v.data || []).filter(function (x) { return (x.available_centavos | 0) > 0; }).map(function (x) {
+          return {
+            room: x.room_id, hostId: x.host_user_id || null,
+            available: x.available_centavos | 0, lifetime: x.lifetime_centavos | 0,
+            gifts: x.gifts | 0, tokens: x.tokens_received | 0
+          };
+        });
+      } else {
+        // Fallback: aggregate this developer's readable host_ledger rows directly.
+        res = await sb.from("host_ledger").select("room_id,host_user_id,kind,amount_centavos,created_at").order("created_at", { ascending: false }).limit(2000);
+        var byRoom = {};
+        (res.data || []).forEach(function (e) {
+          var r = byRoom[e.room_id];
+          if (!r) r = byRoom[e.room_id] = { room: e.room_id, hostId: e.host_user_id || null, available: 0, lifetime: 0, gifts: 0, tokens: 0 };
+          r.available += e.amount_centavos | 0;
+          if (e.kind === "earn") { r.lifetime += e.amount_centavos | 0; r.gifts++; }
+          if (e.host_user_id && !r.hostId) r.hostId = e.host_user_id;
+        });
+        serverEarn = Object.keys(byRoom).map(function (k) { return byRoom[k]; })
+          .filter(function (x) { return x.available > 0; })
+          .sort(function (a, b) { return (b.available - a.available) || (b.lifetime - a.lifetime); })
+          .slice(0, 50);
+      }
+      serverEarn.forEach(function (x) {
+        if (x.hostId && !seen[x.hostId]) { seen[x.hostId] = 1; ids.push(x.hostId); }
+      });
+      serverEarnNames = {};
+      if (ids.length) {
+        var pr = await sb.from("profiles").select("id,username").in("id", ids);
+        (pr.data || []).forEach(function (p) { serverEarnNames[p.id] = p.username; });
+      }
+    } catch (e) {}
+    serverEarnLoading = false;
+    renderAdmin();
+  }
   async function refreshServerOrders() {
     serverOrders = []; serverNames = {};
     try {
@@ -1817,6 +1929,9 @@ a{color:var(--main)}
     if (api.useServerOrders()) {
       $("#admOrders").innerHTML = '<div class="muted">Loading shared queue…</div>';
       refreshServerOrders();
+      var ld = $("#admLeaders");
+      if (ld) ld.innerHTML = '<div class="muted">Loading host leaderboard…</div>';
+      refreshServerLeaderboard();
     }
   }
   function renderAdmin() {
@@ -1833,6 +1948,38 @@ a{color:var(--main)}
       stat(d.spent, "Coins gifted") + stat(fmtPeso(d.gross), "Gift revenue") +
       stat(fmtPeso(d.host), "Host 50%") + stat(fmtPeso(d.dev), "Developer 50%") +
       stat(fmtPeso(d.reserved), "Reserved") + stat(fmtPeso(d.paid), "Paid out");
+    // 🏆 Host leaderboard (developer only): biggest withdrawable balance on top.
+    // A host slides down when others overtake them; a paid-out host (balance 0)
+    // drops off automatically because only available > 0 rows are shown.
+    try {
+      var ldEl = $("#admLeaders");
+      if (ldEl) {
+        var medals = ["🥇", "🥈", "🥉"];
+        var lh = "";
+        if (api.useServerOrders()) {
+          if (serverEarnLoading) lh = '<div class="muted">Loading host leaderboard…</div>';
+          else if (!serverEarn.length) lh = '<div class="muted">No withdrawable earnings yet — hosts appear here after their first gift, and drop off after payout.</div>';
+          else serverEarn.slice(0, 20).forEach(function (x, idx) {
+            var nm = esc(api.serverLeaderName(x));
+            var medal = medals[idx] || ("#" + (idx + 1));
+            lh += '<div class="hrow"><span>' + medal + " <b>" + nm + "</b><br><span class='muted'>" +
+              esc(x.room) + " · lifetime " + fmtPeso(x.lifetime) + " · " + x.gifts + " gifts" +
+              (x.tokens ? " · " + x.tokens + " coins" : "") + "</span></span>" +
+              "<b style='color:var(--main)'>" + fmtPeso(x.available) + "</b></div>";
+          });
+        } else {
+          var rows = leaderboardRows(getStore());
+          if (!rows.length) lh = '<div class="muted">No withdrawable earnings yet — hosts appear here after their first gift, and drop off after payout.</div>';
+          else rows.slice(0, 20).forEach(function (x, idx) {
+            var medal2 = medals[idx] || ("#" + (idx + 1));
+            lh += '<div class="hrow"><span>' + medal2 + " <b>" + esc(x.room) + "</b><br><span class='muted'>" +
+              "lifetime " + fmtPeso(x.lifetime) + " · " + x.gifts + " gifts · " + x.tokens + " coins</span></span>" +
+              "<b style='color:var(--main)'>" + fmtPeso(x.available) + "</b></div>";
+          });
+        }
+        ldEl.innerHTML = lh;
+      }
+    } catch (e) {}
     var oh = "";
     if (api.useServerOrders()) {
       // Shared queue: real user requests (approve = coins credited).
@@ -1950,15 +2097,18 @@ a{color:var(--main)}
         return;
       }
       if (t.id === "srvRefresh") { refreshServerOrders(); return; }
+      if (t.id === "srvLeaderRefresh") { refreshServerLeaderboard(); return; }
       var pay = t.getAttribute("data-pay");
       if (pay) {
         var ref = prompt("Payout reference (GCash/Maya ref #):", "");
         if (ref == null) return;
         var pr = api.decideWithdrawal(pay, true, ref);
-        toast(pr.ok ? "Marked paid" : "Failed: " + pr.error); renderAdmin(); return;
+        toast(pr.ok ? "Marked paid — host drops off the top" : "Failed: " + pr.error);
+        if (api.useServerOrders()) refreshServerLeaderboard(); else renderAdmin();
+        return;
       }
       var deny = t.getAttribute("data-deny");
-      if (deny) { api.decideWithdrawal(deny, false); toast("Withdrawal rejected — funds released"); renderAdmin(); return; }
+      if (deny) { api.decideWithdrawal(deny, false); toast("Withdrawal rejected — funds released, host is back on top"); renderAdmin(); return; }
       if (t.id === "wdReq") {
         var amt = Math.round(parseFloat($("#wdAmount").value || "0") * 100);
         var r2 = api.requestWithdrawal(earnRoomId, amt, "GCash/Maya", $("#wdAcct").value || "");
@@ -2057,7 +2207,7 @@ a{color:var(--main)}
 })();
 
 </script>
-<script type="module">
+<script type="module">>
 // Livesify live streaming (LiveKit). The API SECRET never touches this file —
 // browsers only ever hold short-lived tokens minted by supabase/functions/livekit-token.
 (function () {
