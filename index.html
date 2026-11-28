@@ -157,6 +157,9 @@ main{flex:1;padding:.8rem .8rem 10rem}
 .actbtn{flex:none;width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,.55);
   border:1px solid var(--line);font-size:1.2rem;cursor:pointer;color:#fff;backdrop-filter:blur(6px)}
 #roomEnded{position:absolute;top:4.4rem;left:0;right:0;z-index:9;background:rgba(0,0,0,.6)}
+/* approval/invite banners + standby use inline display:flex, so hidden needs an explicit rule */
+#guestReqBanner[hidden], #inviteBanner[hidden]{display:none}
+#roomStandby[hidden]{display:none}
 /* bottom sheets inside the room (gifts, guest live) */
 .rsheet{position:absolute;inset:0;z-index:20;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.5)}
 .rsheet[hidden]{display:none}
