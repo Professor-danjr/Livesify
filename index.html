@@ -2060,6 +2060,7 @@ a{color:var(--main)}
   let currentUser = null;   // supabase auth user
   let currentName = "guest";
   let currentRole = "viewer"; // viewer | host | developer (server is the truth)
+  let _askedName = false; // one-time username pickup per page load
   let profileChannel = null;
   function isDeveloper() { return !!currentUser && currentRole === "developer"; }
   function devLabel() {
@@ -2089,15 +2090,46 @@ a{color:var(--main)}
     updateAdminRow();
   }
   async function ensureProfile(sb, user, preferred) {
-    const fallback = String(preferred || (user.email || "user").split("@")[0]).slice(0, 24) || "user";
+    // Username typed at signup survives email confirmation: it is stashed in
+    // localStorage at signup time and applied here on first login.
+    let stored = null;
+    try { stored = localStorage.getItem("livesify_signup_name") || null; } catch (e) {}
+    if (stored) stored = String(stored).slice(0, 24);
+    const fallback = String(preferred || stored || (user.email || "user").split("@")[0]).slice(0, 24) || "user";
     try {
       const res = await sb.from("profiles").select("username,role").eq("id", user.id).maybeSingle();
       if (res.error || !res.data) {
         const ins = await sb.from("profiles").insert({ id: user.id, username: fallback });
-        if (!ins.error) { currentName = fallback; currentRole = "viewer"; refreshAuthUI(); return; }
+        if (!ins.error) {
+          currentName = fallback; currentRole = "viewer";
+          try { localStorage.removeItem("livesify_signup_name"); } catch (e) {}
+          refreshAuthUI(); return;
+        }
       } else {
         currentName = res.data.username || fallback;
         currentRole = res.data.role || "viewer";
+        // One-time fix: profile was auto-created from the email prefix
+        // (confirm-first signup); replace it with the typed username.
+        if (stored && stored !== currentName) {
+          try {
+            const up = await sb.from("profiles").update({ username: stored }).eq("id", user.id);
+            if (!up.error) currentName = stored;
+          } catch (e) {}
+          try { localStorage.removeItem("livesify_signup_name"); } catch (e) {}
+        } else if (!stored && !_askedName && user.email &&
+                   currentName === String(user.email.split("@")[0]).slice(0, 24)) {
+          // Legacy account: profile already saved the email prefix before this
+          // fix existed — ask once what username they actually want.
+          _askedName = true;
+          try {
+            const pick = prompt("Choose your username:", currentName);
+            const clean = String(pick || "").trim().slice(0, 24);
+            if (clean && clean !== currentName) {
+              const up2 = await sb.from("profiles").update({ username: clean }).eq("id", user.id);
+              if (!up2.error) currentName = clean;
+            }
+          } catch (e) {}
+        }
         refreshAuthUI();
         return;
       }
@@ -2203,7 +2235,11 @@ a{color:var(--main)}
     try {
       const sb = await loadSB();
       let res;
-      if (authMode === "signup") res = await sb.auth.signUp({ email: email, password: pass });
+      if (authMode === "signup") {
+        // Stash the typed username so it survives the email-confirm round trip.
+        if (name) { try { localStorage.setItem("livesify_signup_name", name); } catch (e) {} }
+        res = await sb.auth.signUp({ email: email, password: pass });
+      }
       else res = await sb.auth.signInWithPassword({ email: email, password: pass });
       if (res.error) throw res.error;
       const user = res.data && (res.data.user || (res.data.session && res.data.session.user));
@@ -2212,6 +2248,8 @@ a{color:var(--main)}
         if (er) er.textContent = "Account created — check your email to confirm, then login.";
         return;
       }
+      // Plain login: any stale stashed signup name does not belong to this account.
+      if (authMode !== "signup") { try { localStorage.removeItem("livesify_signup_name"); } catch (e) {} }
       $("#authModal").hidden = true;
     } catch (e) {
       const msg = (e && e.message) || String(e);
