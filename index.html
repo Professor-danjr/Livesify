@@ -366,6 +366,11 @@ a{color:var(--main)}
         <button class="rail-guest" id="guestBtn" type="button">👥<span>Guest</span></button>
       </div>
       <div class="chatlog" id="chatLog"></div>
+      <div id="guestReqBanner" hidden style="position:absolute;left:.7rem;right:5.4rem;bottom:9.5rem;z-index:9;background:rgba(0,0,0,.78);border:1px solid var(--line);border-radius:12px;padding:.6rem .7rem;display:flex;gap:.5rem;align-items:center;backdrop-filter:blur(6px)">
+        <span id="guestReqText" style="flex:1;min-width:0;font-size:.82rem;font-weight:700">Guest wants to join</span>
+        <button class="paybtn" id="guestApproveBtn" type="button" style="padding:.4rem .7rem">Approve</button>
+        <button class="ghostbtn" id="guestDeclineBtn" type="button" style="padding:.4rem .7rem">Decline</button>
+      </div>
       <div class="room-actions">
         <input id="chatInput" placeholder="Say hello…" maxlength="120" />
         <button class="tokensbtn" id="sendChat" type="button">Send</button>
@@ -387,7 +392,13 @@ a{color:var(--main)}
             <button class="ghostbtn" id="audioJoinBtn" type="button">🎙 Audio Join</button>
             <button class="paybtn" id="videoJoinBtn" type="button">📹 Video Join</button>
           </div>
+          <div id="hostGuestCtrls" hidden style="text-align:center"></div>
         </div>
+      </div>
+      <div id="inviteBanner" hidden style="position:absolute;left:.7rem;right:5.4rem;bottom:12.5rem;z-index:9;background:rgba(0,0,0,.82);border:1px solid var(--line);border-radius:12px;padding:.6rem .7rem;display:flex;gap:.5rem;align-items:center;backdrop-filter:blur(6px)">
+        <span id="inviteText" style="flex:1;min-width:0;font-size:.82rem;font-weight:700">Host invited you as guest</span>
+        <button class="paybtn" id="inviteAcceptBtn" type="button" style="padding:.4rem .7rem">Join</button>
+        <button class="ghostbtn" id="inviteDeclineBtn" type="button" style="padding:.4rem .7rem">No</button>
       </div>
     </div>
   </div>
@@ -654,6 +665,12 @@ a{color:var(--main)}
   function openRoom(id) {
     if (window.Livesify && window.Livesify.requireAuth && window.Livesify.requireAuth()) return;
     const h = HOSTS.find(x => x.id === id); if (!h) return;
+    try {
+      if (window.Livesify && window.Livesify.isLiveBanned && window.Livesify.isLiveBanned(id)) {
+        toast("Host removed you from this live");
+        return;
+      }
+    } catch (e) {}
     if (h.premium && !h._unlocked) {
       if (!spend(h.cost || 50, "Unlock VIP room " + h.name)) return;
       h._unlocked = true; toast("VIP unlocked — welcome!");
@@ -689,7 +706,8 @@ a{color:var(--main)}
     addChat("System", mine ? "You are hosting " + h.name + " — viewer chats and gifts appear here." : "You are watching " + h.name + ".");
     // Fresh room: clear any ended-state from a previous room.
     const se0 = $("#sendChat"); if (se0) se0.disabled = false;
-    const ci0 = $("#chatInput"); if (ci0) ci0.disabled = false;
+    const ci0 = $("#chatInput"); if (ci0) { ci0.disabled = false; ci0.placeholder = "Say hello…"; }
+    hideInvite();
     setEndedBanner(false);
     setStandby(false);
     const ph0 = $("#roomPlaceholder");
@@ -1100,11 +1118,151 @@ a{color:var(--main)}
         const ab = $("#audioJoinBtn"); if (ab) ab.textContent = g ? "Leave" : "🎙 Audio Join";
         const vb = $("#videoJoinBtn"); if (vb) vb.textContent = g ? "Leave" : "📹 Video Join";
       } catch (e) {}
+      try { renderHostCtrls(); } catch (e) {}
       s.hidden = false;
     });
     const lb2 = $("#likeBtn"); if (lb2) lb2.addEventListener("click", likeRoom);
     const aj = $("#audioJoinBtn"); if (aj) aj.addEventListener("click", () => guestJoinClick(false));
     const vj = $("#videoJoinBtn"); if (vj) vj.addEventListener("click", () => guestJoinClick(true));
+    // Host approval buttons (guest request banner).
+    const agb = $("#guestApproveBtn"); if (agb) agb.addEventListener("click", async () => {
+      if (!pendingGuest) { hideGuestReq(); return; }
+      const q = pendingGuest; hideGuestReq();
+      try { if (window.Livesify && window.Livesify.approveGuest) await window.Livesify.approveGuest(q.id); } catch (e) {}
+      addChat("System", "Host approved " + q.name + " 🎙");
+      toast("Approved " + q.name);
+    });
+    const dgb = $("#guestDeclineBtn"); if (dgb) dgb.addEventListener("click", async () => {
+      if (!pendingGuest) { hideGuestReq(); return; }
+      const q = pendingGuest; hideGuestReq();
+      try { if (window.Livesify && window.Livesify.declineGuest) await window.Livesify.declineGuest(q.id); } catch (e) {}
+      addChat("System", "Host declined " + q.name + ".");
+      toast("Declined " + q.name);
+    });
+    // Viewer accepted / declined the host's guest invite.
+    const iab = $("#inviteAcceptBtn"); if (iab) iab.addEventListener("click", async () => {
+      hideInvite();
+      try { await guestJoinClick(!!inviteVideo, true); } catch (e) {}
+    });
+    const idb = $("#inviteDeclineBtn"); if (idb) idb.addEventListener("click", () => {
+      hideInvite();
+      toast("Invite declined");
+    });
+    // Incoming guest request (host only — live.js fires this on the host side).
+    document.addEventListener("livefans:guest-request", (e) => {
+      try {
+        const q = e && e.detail ? e.detail : null;
+        if (!q || !q.id) return;
+        if (!currentRoom || !currentRoom.owner) return; // viewers ignore it
+        showGuestReq(q);
+        const gh = $("#guestHint");
+        if (gh) gh.textContent = q.name + " wants to join" + (q.video ? " on camera" : " on mic") + " — Approve or Decline above.";
+        toast(q.name + " wants to join as guest");
+      } catch (err) {}
+    });
+    // Guest-side verdicts while waiting.
+    document.addEventListener("livefans:guest-declined", () => {
+      try {
+        if (!currentRoom || currentRoom.owner) return;
+        const gh = $("#guestHint");
+        if (gh) gh.textContent = "Host declined — tap Audio/Video Join to ask again.";
+        const ab = $("#audioJoinBtn"); if (ab) ab.textContent = "🎙 Audio Join";
+        const vb = $("#videoJoinBtn"); if (vb) vb.textContent = "📹 Video Join";
+      } catch (e) {}
+    });
+    document.addEventListener("livefans:guest-timeout", () => {
+      try {
+        if (!currentRoom || currentRoom.owner) return;
+        const gh = $("#guestHint");
+        if (gh) gh.textContent = "Host didn't respond — tap Audio/Video Join to ask again.";
+        const ab = $("#audioJoinBtn"); if (ab) ab.textContent = "🎙 Audio Join";
+        const vb = $("#videoJoinBtn"); if (vb) vb.textContent = "📹 Video Join";
+      } catch (e) {}
+    });
+    // Host invited ME as guest (viewer side): show accept/decline prompt.
+    document.addEventListener("livefans:guest-invite", (e) => {
+      try {
+        const d = e && e.detail ? e.detail : {};
+        if (!currentRoom || currentRoom.owner) return;
+        if (d.roomId && d.roomId !== currentRoom.id) return;
+        inviteVideo = !!d.video;
+        const b = $("#inviteBanner"); if (!b) return;
+        const t = $("#inviteText");
+        if (t) t.textContent = "Host invited you as guest" + (inviteVideo ? " on camera 📹" : " on mic 🎙");
+        b.hidden = false;
+      } catch (err) {}
+    });
+    // I was chat-muted / unmuted by the host: freeze or free the input.
+    document.addEventListener("livefans:chat-muted", () => {
+      try {
+        if (!currentRoom || currentRoom.owner) return;
+        const ci = $("#chatInput"); if (ci) { ci.disabled = true; ci.placeholder = "Host muted you in chat 🔇"; }
+        const se = $("#sendChat"); if (se) se.disabled = true;
+      } catch (e) {}
+    });
+    document.addEventListener("livefans:chat-unmuted", () => {
+      try {
+        if (!currentRoom || currentRoom.owner) return;
+        const ci = $("#chatInput"); if (ci) { ci.disabled = false; ci.placeholder = "Say hello…"; }
+        const se = $("#sendChat"); if (se) se.disabled = false;
+      } catch (e) {}
+    });
+    // I was banned from THIS live: leave the room. Next live is a new room.
+    document.addEventListener("livefans:live-banned", (e) => {
+      try {
+        const d = e && e.detail ? e.detail : {};
+        if (!currentRoom) return;
+        if (d.roomId && d.roomId !== currentRoom.id) return;
+        if (currentRoom.owner) return;
+        toast("Host removed you from this live");
+        addChat("System", "Host removed you from this live.");
+        currentRoom = null;
+        $("#roomOverlay").hidden = true;
+        document.dispatchEvent(new CustomEvent("livefans:room-close"));
+      } catch (err) {}
+    });
+    // Host side: track who is on stage + refresh controls live.
+    document.addEventListener("livefans:guest-onstage", (e) => {
+      try {
+        const d = e && e.detail ? e.detail : {};
+        if (!currentRoom || !currentRoom.owner) return;
+        stageGuest = { id: d.id || null, name: d.name || "Guest" };
+        addChat("System", stageGuest.name + " is on stage 🎙");
+        const gs = $("#guestSheet");
+        if (gs && !gs.hidden) renderHostCtrls();
+      } catch (err) {}
+    });
+    document.addEventListener("livefans:guest-offstage", () => {
+      try {
+        stageGuest = null;
+        if (!currentRoom || !currentRoom.owner) return;
+        const gs = $("#guestSheet");
+        if (gs && !gs.hidden) renderHostCtrls();
+      } catch (e) {}
+    });
+    // I was kicked off stage (was the guest): reset my join buttons.
+    document.addEventListener("livefans:guest-kicked", () => {
+      try {
+        if (!currentRoom || currentRoom.owner) return;
+        resetGuestUI();
+        const gh = $("#guestHint");
+        if (gh) gh.textContent = "Host removed you from the stage.";
+      } catch (e) {}
+    });
+    document.addEventListener("livefans:guest-muted", () => {
+      try {
+        if (!currentRoom || currentRoom.owner) return;
+        toast("Host muted you 🔇");
+      } catch (e) {}
+    });
+    // New chatter while the host has the sheet open: refresh the invite list.
+    document.addEventListener("livefans:chatters-changed", () => {
+      try {
+        if (!currentRoom || !currentRoom.owner) return;
+        const gs = $("#guestSheet");
+        if (gs && !gs.hidden) renderHostCtrls();
+      } catch (e) {}
+    });
     document.addEventListener("click", (e) => {
       const t = e && e.target;
       if (!t || !t.getAttribute) return;
@@ -1139,6 +1297,9 @@ a{color:var(--main)}
 
   // ---------- Room sheets (gifts), likes, Guest Live ----------
   function resetGuestUI() {
+    hideGuestReq();
+    hideInvite();
+    stageGuest = null;
     const gh = $("#guestHint");
     if (gh) gh.textContent = "No guests — join the Guest Live and meet the broadcaster now!";
     const ab = $("#audioJoinBtn"); if (ab) { ab.textContent = "🎙 Audio Join"; ab.disabled = false; }
@@ -1146,7 +1307,133 @@ a{color:var(--main)}
     const gm = $("#guestMic"); if (gm) gm.hidden = true;
     const gv = $("#guestVideo"); if (gv) { try { gv.srcObject = null; } catch (e) {} gv.hidden = true; }
   }
-  async function guestJoinClick(video) {
+  // Host approval for Guest Live: regular viewers wait for the host,
+  // the developer account joins directly without approval.
+  let pendingGuest = null; // {id, name, video} — latest request waiting on the host
+  function hideGuestReq() {
+    pendingGuest = null;
+    const b = $("#guestReqBanner"); if (b) b.hidden = true;
+  }
+  function showGuestReq(q) {
+    pendingGuest = q;
+    const b = $("#guestReqBanner");
+    if (!b) return;
+    const t = $("#guestReqText");
+    if (t) t.textContent = q.name + " wants to join" + (q.video ? " on camera 📹" : " on mic 🎙");
+    b.hidden = false;
+  }
+  // ---------- Host moderation controls (invite / mute / ban) ----------
+  // The host picks a viewer from the chatter list and can invite them on
+  // stage, mute them in chat, or ban them from THIS live only.
+  let stageGuest = null; // {id, name} — who is on stage (host side)
+  let inviteVideo = false;
+  function hideInvite() {
+    inviteVideo = false;
+    const b = $("#inviteBanner"); if (b) b.hidden = true;
+  }
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+  function modListFor(roomId, kind) {
+    try {
+      if (window.Livesify && window.Livesify.modState) {
+        const st = window.Livesify.modState(roomId);
+        const m = kind === "muted" ? st.muted : st.banned;
+        const out = [];
+        Object.keys(m.byId || {}).forEach(id => out.push({ id: id, name: null }));
+        Object.keys(m.byName || {}).forEach(n => out.push({ id: null, name: n }));
+        return out;
+      }
+    } catch (e) {}
+    return [];
+  }
+  function renderHostCtrls() {
+    const box = $("#hostGuestCtrls"); if (!box) return;
+    if (!currentRoom || !currentRoom.owner) { box.hidden = true; box.innerHTML = ""; return; }
+    box.hidden = false;
+    let users = [];
+    try { if (window.Livesify && window.Livesify.chatUsers) users = window.Livesify.chatUsers(currentRoom.id) || []; } catch (e) {}
+    const seen = {};
+    users.forEach(u => { if (u && u.name) seen[String(u.name).toLowerCase()] = u; });
+    roomChatters.forEach(n => {
+      const k = String(n).toLowerCase();
+      if (!seen[k]) seen[k] = { name: n, id: null };
+    });
+    const list = Object.keys(seen).map(k => seen[k]).filter(u => u.name && u.name !== "System").slice(0, 12);
+    let h = '<div class="sec-title" style="font-size:.85rem;margin-top:.6rem">🎙 Invite a viewer on stage</div>';
+    if (!list.length) h += '<div class="muted" style="font-size:.78rem">No chatters yet — viewers who chat appear here.</div>';
+    else {
+      h += '<div style="max-height:180px;overflow:auto;text-align:left">';
+      list.forEach((u, i) => {
+        h += '<div style="display:flex;gap:.4rem;align-items:center;padding:.3rem 0;border-top:1px solid var(--line)">'
+          + '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:.82rem;font-weight:700">' + esc(u.name) + '</span>'
+          + '<button class="ghostbtn inv-a" data-i="' + i + '" type="button" style="padding:.3rem .5rem">🎙</button>'
+          + '<button class="ghostbtn inv-v" data-i="' + i + '" type="button" style="padding:.3rem .5rem">📹</button>'
+          + '<button class="ghostbtn mod-m" data-i="' + i + '" type="button" style="padding:.3rem .5rem" title="Mute in chat">🔇</button>'
+          + '<button class="ghostbtn mod-b" data-i="' + i + '" type="button" style="padding:.3rem .5rem" title="Ban from this live">🚫</button>'
+          + '</div>';
+      });
+      h += '</div>';
+    }
+    h += '<div class="sec-title" style="font-size:.85rem;margin-top:.6rem">🎛 On stage</div>';
+    h += '<div style="display:flex;gap:.4rem;justify-content:center">'
+      + '<button class="ghostbtn" id="muteStageBtn" type="button">🔇 Mute guest mic</button>'
+      + '<button class="ghostbtn" id="kickStageBtn" type="button">⏏ Remove guest</button></div>';
+    if (stageGuest) h += '<div class="muted" style="font-size:.78rem">On stage: ' + esc(stageGuest.name || "Guest") + '</div>';
+    const muted = currentRoom ? modListFor(currentRoom.id, "muted") : [];
+    const banned = currentRoom ? modListFor(currentRoom.id, "banned") : [];
+    if (muted.length) {
+      h += '<div class="sec-title" style="font-size:.85rem;margin-top:.6rem">🔇 Chat-muted (' + muted.length + ')</div>';
+      muted.forEach((u, i) => {
+        h += '<div style="display:flex;gap:.4rem;align-items:center;padding:.25rem 0"><span style="flex:1;font-size:.8rem">' + esc(u.name || u.id || "?") + '</span>'
+          + '<button class="ghostbtn unm" data-i="' + i + '" type="button" style="padding:.3rem .5rem">Unmute</button></div>';
+      });
+    }
+    if (banned.length) {
+      h += '<div class="sec-title" style="font-size:.85rem;margin-top:.6rem">🚫 Banned this live (' + banned.length + ')</div>';
+      banned.forEach((u, i) => {
+        h += '<div style="display:flex;gap:.4rem;align-items:center;padding:.25rem 0"><span style="flex:1;font-size:.8rem">' + esc(u.name || u.id || "?") + '</span>'
+          + '<button class="ghostbtn unb" data-i="' + i + '" type="button" style="padding:.3rem .5rem">Unban</button></div>';
+      });
+    }
+    box.innerHTML = h;
+    box.querySelectorAll(".inv-a").forEach(b => b.addEventListener("click", () => {
+      const u = list[Number(b.getAttribute("data-i"))]; if (!u) return;
+      if (window.Livesify && window.Livesify.inviteGuest) window.Livesify.inviteGuest(u, false);
+    }));
+    box.querySelectorAll(".inv-v").forEach(b => b.addEventListener("click", () => {
+      const u = list[Number(b.getAttribute("data-i"))]; if (!u) return;
+      if (window.Livesify && window.Livesify.inviteGuest) window.Livesify.inviteGuest(u, true);
+    }));
+    box.querySelectorAll(".mod-m").forEach(b => b.addEventListener("click", async () => {
+      const u = list[Number(b.getAttribute("data-i"))]; if (!u) return;
+      if (window.Livesify && window.Livesify.muteChatUser) await window.Livesify.muteChatUser(u);
+      addChat("System", "Host muted " + u.name + " in chat 🔇");
+      renderHostCtrls();
+    }));
+    box.querySelectorAll(".mod-b").forEach(b => b.addEventListener("click", async () => {
+      const u = list[Number(b.getAttribute("data-i"))]; if (!u) return;
+      if (window.Livesify && window.Livesify.banUserLive) await window.Livesify.banUserLive(u);
+      addChat("System", "Host banned " + u.name + " from this live 🚫");
+      renderHostCtrls();
+    }));
+    const ms = box.querySelector("#muteStageBtn");
+    if (ms) ms.addEventListener("click", () => { if (window.Livesify && window.Livesify.muteGuestMic) window.Livesify.muteGuestMic(); });
+    const ks = box.querySelector("#kickStageBtn");
+    if (ks) ks.addEventListener("click", async () => {
+      if (window.Livesify && window.Livesify.kickGuest) await window.Livesify.kickGuest();
+      stageGuest = null; renderHostCtrls();
+    });
+    box.querySelectorAll(".unm").forEach(b => b.addEventListener("click", async () => {
+      const u = muted[Number(b.getAttribute("data-i"))]; if (!u) return;
+      if (window.Livesify && window.Livesify.unmuteChatUser) await window.Livesify.unmuteChatUser(u.id ? { id: u.id, name: u.name } : u.name);
+      renderHostCtrls();
+    }));
+    box.querySelectorAll(".unb").forEach(b => b.addEventListener("click", async () => {
+      const u = banned[Number(b.getAttribute("data-i"))]; if (!u) return;
+      if (window.Livesify && window.Livesify.unbanUserLive) await window.Livesify.unbanUserLive(u.id ? { id: u.id, name: u.name } : u.name);
+      renderHostCtrls();
+    }));
+  }
+  async function guestJoinClick(video, invited) {
     if (!currentRoom) return;
     try {
       if (window.Livesify && window.Livesify.isGuesting && window.Livesify.isGuesting()) {
@@ -1156,21 +1443,38 @@ a{color:var(--main)}
         toast("Left Guest Live");
         return;
       }
+      if (window.Livesify && window.Livesify.isGuestWaiting && window.Livesify.isGuestWaiting()) {
+        if (window.Livesify.guestLeave) await window.Livesify.guestLeave();
+        resetGuestUI();
+        if ($("#guestHint")) $("#guestHint").textContent = "Request cancelled.";
+        toast("Guest request cancelled");
+        return;
+      }
     } catch (e) {}
     if (currentRoom.owner) { toast("You are hosting — guests join your room"); return; }
     const gh = $("#guestHint");
-    if (gh) gh.textContent = "Joining… allow mic" + (video ? " + camera" : "") + " access.";
+    const dev = !!(window.Livesify && window.Livesify.isDeveloper && window.Livesify.isDeveloper());
+    if (gh) gh.textContent = (dev || invited)
+      ? "Joining… allow mic" + (video ? " + camera" : "") + " access."
+      : "Request sent — waiting for host approval… (tap Leave to cancel)";
+    const ab = $("#audioJoinBtn"); if (ab) ab.textContent = "Leave";
+    const vb = $("#videoJoinBtn"); if (vb) vb.textContent = "Leave";
     let ok = false;
     try {
-      if (window.Livesify && window.Livesify.guestJoin) ok = await window.Livesify.guestJoin(currentRoom.id, !!video);
+      if (window.Livesify && window.Livesify.guestJoin) ok = await window.Livesify.guestJoin(currentRoom.id, !!video, invited ? { invited: true } : null);
       else toast("Guest Live needs the backend connection");
     } catch (e) { ok = false; }
     if (ok) {
       if (gh) gh.textContent = video ? "You are live on camera — tap Leave to step down." : "You are on mic — tap Leave to step down.";
-      const ab = $("#audioJoinBtn"); if (ab) ab.textContent = "Leave";
-      const vb = $("#videoJoinBtn"); if (vb) vb.textContent = "Leave";
       addChat("System", "A guest joined the stage 🎙");
-    } else if (gh) gh.textContent = "Could not join — check mic/camera permission and try again.";
+    } else if (gh) {
+      const waiting = !!(window.Livesify && window.Livesify.isGuestWaiting && window.Livesify.isGuestWaiting());
+      if (!waiting) {
+        gh.textContent = "Could not join — host declined, timed out, or mic/camera blocked.";
+        if (ab) ab.textContent = "🎙 Audio Join";
+        if (vb) vb.textContent = "📹 Video Join";
+      }
+    }
   }
   function likeRoom() {
     if (!currentRoom) return;
@@ -2501,6 +2805,7 @@ a{color:var(--main)}
   }
   function dropRemote(id) {
     delete lkByRoom[id];
+    clearLiveMods(id); // per-live mutes/bans die with the live — next live is fresh
     inStandby = false; clearStandbyTimers(); // row is gone: ended flow takes over
     if (id === hostLocalId && hostRoom) return; // still publishing from here
     if (id === hostLocalId) hostLocalId = null; // adopted/crashed row is gone
@@ -2728,6 +3033,7 @@ a{color:var(--main)}
       hostRoom = new LK.Room({ adaptiveStream: true, dynacast: true });
       await hostRoom.connect(c.livekitUrl, token);
       watchGuests(hostRoom); // a guest's tracks land in the PiP, never the main stage
+      watchHostRequests(hostRoom); // guest join requests need host approval
       const pv = $("#hostPreview");
       if (pv && pv.srcObject) {
         for (const t of pv.srcObject.getTracks()) await hostRoom.localParticipant.publishTrack(t);
@@ -2762,6 +3068,8 @@ a{color:var(--main)}
   async function endLive() {
     try { if (hostRoom) hostRoom.disconnect(); } catch (e) {}
     hostRoom = null; hostLkName = null;
+    clearLiveMods(hostLocalId); // this live's mutes/bans/invites end with it
+    hostGuestIdent = null;
     await unpublishRow(hostLocalId); // remove from viewer discovery
     if (window.Livesify && window.Livesify.closeRoomIf) window.Livesify.closeRoomIf(hostLocalId);
     if (hostLocalId && window.Livesify && window.Livesify.removeLocalRoom) {
@@ -2777,12 +3085,15 @@ a{color:var(--main)}
     $("#hostModal").hidden = false; // back to the panel
   }
 
-  // ---------- Guest Live (Audio / Video Join) ----------
-  // A viewer publishes mic (+ optionally camera) into the same LiveKit room.
+  // ---------- Guest Live (Audio / Video Join — host approval) ----------
+  // Regular viewers connect muted, send a join request over LiveKit data,
+  // and only publish mic/camera after the HOST approves. The developer
+  // account bypasses approval and joins directly.
   // Host + viewers route guest tracks into the #guestVideo PiP via
   // showGuestTrack(); the main stage keeps showing the host.
-  let guestRoom = null, guestIsVideo = false;
+  let guestRoom = null, guestIsVideo = false, guestIdentity = null, guestWait = null;
   function isGuesting() { return !!guestRoom; }
+  function isGuestWaiting() { return !!guestWait; }
   function hideGuestPiP() {
     try {
       const gv = $("#guestVideo");
@@ -2819,46 +3130,382 @@ a{color:var(--main)}
       });
     } catch (e) {}
   }
-  async function guestJoin(roomId, withVideo) {
+  async function guestPublishNow(withVideo) {
+    await guestRoom.localParticipant.setMicrophoneEnabled(true);
+    guestIsVideo = !!withVideo;
+    if (withVideo) {
+      try { await guestRoom.localParticipant.setCameraEnabled(true); }
+      catch (e) { guestIsVideo = false; }
+      try {
+        const pubs = Array.from(guestRoom.localParticipant.videoTrackPublications.values());
+        const lt = pubs.length ? pubs[0].track : null;
+        const gv = $("#guestVideo");
+        if (lt && gv) { lt.attach(gv); gv.hidden = false; gv.classList.add("mirror"); }
+        const gm = $("#guestMic"); if (gm) gm.hidden = true;
+      } catch (e) {}
+    } else {
+      const gm = $("#guestMic"); if (gm) gm.hidden = false;
+    }
+  }
+  async function publishJson(room, obj) {
+    try {
+      const bytes = new TextEncoder().encode(JSON.stringify(obj));
+      if (room && room.localParticipant && room.localParticipant.publishData) {
+        try { await room.localParticipant.publishData(bytes, { reliable: true }); }
+        catch (e) { await room.localParticipant.publishData(bytes); }
+      }
+    } catch (e) {}
+  }
+  // Viewer side: host invites, chat mutes and per-live bans arrive here.
+  function viewerMatches(msg) {
+    if (!msg) return false;
+    const id = myId(), nm = String(myName() || "").toLowerCase();
+    if (msg.forId && id && msg.forId === id) return true;
+    if (msg.forName && nm && String(msg.forName).toLowerCase() === nm) return true;
+    return false;
+  }
+  function onViewerData(payload) {
+    let msg = null;
+    try { msg = JSON.parse(new TextDecoder().decode(payload)); } catch (e) { return; }
+    if (!msg || !msg.t) return;
+    const roomId = viewingId;
+    if (msg.t === "guest_invite") {
+      if (!viewerMatches(msg)) return;
+      if (roomId && myBannedRooms[roomId]) return;
+      try {
+        document.dispatchEvent(new CustomEvent("livefans:guest-invite",
+          { detail: { video: !!msg.video, roomId: roomId } }));
+      } catch (e) {}
+      say("Host invited you as guest 🎙");
+      return;
+    }
+    if (msg.t === "chat_mute") {
+      if (msg.room && msg.room !== roomId) return;
+      if (!viewerMatches(msg)) return;
+      myChatMutedRoom = msg.room || roomId;
+      try { document.dispatchEvent(new CustomEvent("livefans:chat-muted", { detail: { roomId: myChatMutedRoom } })); } catch (e) {}
+      say("Host muted you in chat 🔇");
+      return;
+    }
+    if (msg.t === "chat_unmute") {
+      if (!viewerMatches(msg)) return;
+      if (myChatMutedRoom && (!msg.room || msg.room === myChatMutedRoom)) {
+        myChatMutedRoom = null;
+        try { document.dispatchEvent(new CustomEvent("livefans:chat-unmuted")); } catch (e) {}
+        say("Host unmuted you in chat 🎙");
+      }
+      return;
+    }
+    if (msg.t === "live_ban") {
+      if (msg.room && msg.room !== roomId) return;
+      if (!viewerMatches(msg)) return;
+      const rid = msg.room || roomId;
+      if (rid) myBannedRooms[rid] = true;
+      try { guestLeave(); } catch (e) {}
+      try { document.dispatchEvent(new CustomEvent("livefans:live-banned", { detail: { roomId: rid } })); } catch (e) {}
+      say("Host removed you from this live");
+      return;
+    }
+    if (msg.t === "live_unban") {
+      const rid = msg.room || roomId;
+      if (viewerMatches(msg) && rid && myBannedRooms[rid]) {
+        delete myBannedRooms[rid];
+        say("Host unbanned you — you can join again");
+      }
+      return;
+    }
+  }
+  // Host side: listen for guest requests on the publishing connection.
+  // Invited viewers (host picked them) are auto-approved, no banner.
+  function onHostData(payload, participant) {
+    try {
+      const msg = JSON.parse(new TextDecoder().decode(payload));
+      if (!msg || msg.t !== "guest_req") return;
+      const ident = String((participant && participant.identity) || msg.id || "");
+      if (!ident) return;
+      const nm = String(msg.name || "Guest").slice(0, 24);
+      const uid = msg.uid || null;
+      const roomId = hostLocalId || viewingId;
+      try {
+        const inv = roomId && invitedGuests[roomId] ? invitedGuests[roomId] : null;
+        if (inv) {
+          const hit = (uid && inv[modKey(uid, null)] && inv[modKey(uid, null)].until > Date.now())
+            || (nm && inv[modKey(null, nm)] && inv[modKey(null, nm)].until > Date.now());
+          if (hit) {
+            hostGuestIdent = ident;
+            publishJson(hostRoom, { t: "guest_ok", for: ident });
+            document.dispatchEvent(new CustomEvent("livefans:guest-approved",
+              { detail: { id: ident, name: nm } }));
+            return; // no banner — the host invited this viewer
+          }
+        }
+      } catch (e) {}
+      document.dispatchEvent(new CustomEvent("livefans:guest-request",
+        { detail: { id: ident, name: nm, video: !!msg.video, uid: uid } }));
+    } catch (e) {}
+  }
+  function watchHostRequests(room) {
+    if (!room || !room.on) return;
+    try { room.on("dataReceived", (payload, participant) => onHostData(payload, participant)); } catch (e) {}
+    // Remember who is on stage so the host can mute/remove them.
+    try {
+      room.on("trackSubscribed", (track, pub, participant) => {
+        try {
+          const ident = String((participant && participant.identity) || "");
+          if (ident.indexOf("guest_") === 0) {
+            hostGuestIdent = ident;
+            let nm = "Guest";
+            try { nm = String(participant.attributes && participant.attributes.name) || nm; } catch (x) {}
+            document.dispatchEvent(new CustomEvent("livefans:guest-onstage",
+              { detail: { id: ident, name: nm } }));
+          }
+        } catch (e) {}
+      });
+      room.on("participantDisconnected", (participant) => {
+        try {
+          const ident = String((participant && participant.identity) || "");
+          if (ident && ident === hostGuestIdent) {
+            hostGuestIdent = null;
+            document.dispatchEvent(new CustomEvent("livefans:guest-offstage", { detail: { id: ident } }));
+          }
+        } catch (e) {}
+      });
+    } catch (e) {}
+  }
+  async function approveGuest(identity) {
+    try { await publishJson(hostRoom, { t: "guest_ok", for: String(identity || "") }); } catch (e) {}
+  }
+  async function declineGuest(identity) {
+    try { await publishJson(hostRoom, { t: "guest_no", for: String(identity || "") }); } catch (e) {}
+  }
+  async function guestJoin(roomId, withVideo, opts) {
     if (guestRoom) return true;
     if (roomId === hostLocalId) return false; // the host is already on stage
+    if (myBannedRooms[roomId]) { say("Host removed you from this live"); return false; }
     const lkName = sessionRooms[roomId] || lkByRoom[roomId];
     if (!lkName || !backendReady()) { say("Connect backend first"); return false; }
     if (!currentUser) { openLogin("signup"); say("Login to join as guest"); return false; }
+    // Developer bypass: no host approval needed.
+    if (isDeveloper()) {
+      try {
+        const LK = await loadLK();
+        guestIdentity = rnd("guest");
+        const token = await mintToken(guestIdentity, lkName, true);
+        guestRoom = new LK.Room({ adaptiveStream: true });
+        watchGuests(guestRoom);
+        await guestRoom.connect(cfg().livekitUrl, token);
+        await guestPublishNow(!!withVideo);
+        say(withVideo ? "You joined on camera 🎥" : "You joined on mic 🎙");
+        return true;
+      } catch (e) {
+        try { if (guestRoom) guestRoom.disconnect(); } catch (x) {}
+        guestRoom = null; guestIdentity = null; guestIsVideo = false;
+        say("Guest join failed: " + ((e && e.message) || e));
+        return false;
+      }
+    }
+    // Regular user: connect muted, ask the host, publish only on approval.
     try {
       const LK = await loadLK();
-      const token = await mintToken(rnd("guest"), lkName, true);
+      guestIdentity = rnd("guest");
+      const token = await mintToken(guestIdentity, lkName, true);
       guestRoom = new LK.Room({ adaptiveStream: true });
       watchGuests(guestRoom);
-      await guestRoom.connect(cfg().livekitUrl, token);
-      await guestRoom.localParticipant.setMicrophoneEnabled(true);
-      guestIsVideo = !!withVideo;
-      if (withVideo) {
-        try { await guestRoom.localParticipant.setCameraEnabled(true); }
-        catch (e) { guestIsVideo = false; }
+      guestRoom.on("dataReceived", (payload) => {
         try {
-          const pubs = Array.from(guestRoom.localParticipant.videoTrackPublications.values());
-          const lt = pubs.length ? pubs[0].track : null;
-          const gv = $("#guestVideo");
-          if (lt && gv) { lt.attach(gv); gv.hidden = false; gv.classList.add("mirror"); }
-          const gm = $("#guestMic"); if (gm) gm.hidden = true;
+          const msg = JSON.parse(new TextDecoder().decode(payload));
+          if (!msg) return;
+          // Host muted my mic mid-stage.
+          if (msg.t === "guest_mute" && (!msg.for || msg.for === guestIdentity)) {
+            (async () => {
+              try { await guestRoom.localParticipant.setMicrophoneEnabled(false); } catch (e) {}
+              say("Host muted you 🔇");
+              try { document.dispatchEvent(new CustomEvent("livefans:guest-muted")); } catch (x) {}
+            })();
+            return;
+          }
+          // Host removed me from the stage.
+          if (msg.t === "guest_kick") {
+            (async () => {
+              try { if (guestWait) { const r = guestWait.resolve; guestWait = null; try { r("cancel"); } catch (e) {} } } catch (e) {}
+              try { guestRoom.disconnect(); } catch (e) {}
+              guestRoom = null; guestIdentity = null; guestIsVideo = false;
+              hideGuestPiP();
+              say("Host removed you from the stage");
+              try { document.dispatchEvent(new CustomEvent("livefans:guest-kicked")); } catch (x) {}
+            })();
+            return;
+          }
+          if (!guestWait) return;
+          if (msg.t === "guest_ok" && (!msg.for || msg.for === guestIdentity)) {
+            const r = guestWait.resolve; guestWait = null; r("ok");
+          } else if (msg.t === "guest_no" && (!msg.for || msg.for === guestIdentity)) {
+            const r = guestWait.resolve; guestWait = null; r("no");
+          }
         } catch (e) {}
-      } else {
-        const gm = $("#guestMic"); if (gm) gm.hidden = false;
+      });
+      await guestRoom.connect(cfg().livekitUrl, token);
+      const req = { t: "guest_req", id: guestIdentity, name: currentName || "Guest", uid: myId(), video: !!withVideo, inv: !!(opts && opts.invited) };
+      await publishJson(guestRoom, req);
+      setTimeout(() => { try { if (guestRoom && guestWait) publishJson(guestRoom, req); } catch (e) {} }, 2000);
+      const verdict = await new Promise((resolve) => {
+        const timer = setTimeout(() => resolve("timeout"), 60000);
+        guestWait = { resolve: (v) => { try { clearTimeout(timer); } catch (e) {} resolve(v); } };
+      });
+      guestWait = null;
+      if (verdict === "ok") {
+        await guestPublishNow(!!withVideo);
+        say(withVideo ? "Host approved — you are on camera 🎥" : "Host approved — you are on mic 🎙");
+        try { document.dispatchEvent(new CustomEvent("livefans:guest-approved")); } catch (e) {}
+        return true;
       }
-      say(withVideo ? "You joined on camera 🎥" : "You joined on mic 🎙");
-      return true;
+      try { if (guestRoom) guestRoom.disconnect(); } catch (x) {}
+      guestRoom = null; guestIdentity = null; guestIsVideo = false;
+      if (verdict === "no") {
+        say("Host declined your guest request");
+        try { document.dispatchEvent(new CustomEvent("livefans:guest-declined")); } catch (e) {}
+      } else {
+        say("Host didn't respond — try again later");
+        try { document.dispatchEvent(new CustomEvent("livefans:guest-timeout")); } catch (e) {}
+      }
+      return false;
     } catch (e) {
       try { if (guestRoom) guestRoom.disconnect(); } catch (x) {}
-      guestRoom = null; guestIsVideo = false;
+      guestRoom = null; guestIdentity = null; guestIsVideo = false; guestWait = null;
       say("Guest join failed: " + ((e && e.message) || e));
       return false;
     }
   }
   async function guestLeave() {
+    try { if (guestWait) { const r = guestWait.resolve; guestWait = null; try { r("cancel"); } catch (e) {} } } catch (e) {}
     try { if (guestRoom) await guestRoom.disconnect(); } catch (e) {}
-    guestRoom = null; guestIsVideo = false;
+    guestRoom = null; guestIdentity = null; guestIsVideo = false;
     hideGuestPiP();
+  }
+  // ---------- Host moderation: invite / mute mic / mute chat / per-live ban ----------
+  // All signals ride the same LiveKit data channel — no new SQL table needed.
+  // Matches are by user id when known, falling back to username.
+  // Bans + chat mutes last only for THIS live (keyed by room id); the next
+  // live gets a fresh room id so everyone can join again.
+  let hostGuestIdent = null; // on-stage guest identity seen by the HOST publish conn
+  const invitedGuests = {}; // key(id|name) -> {video, until} — host auto-approves these
+  const chatMutedByRoom = {}; // roomId -> {byId:{}, byName:{}}
+  const liveBannedByRoom = {}; // roomId -> {byId:{}, byName:{}}
+  const roomUserIds = {}; // roomId -> {name: userId} from chat history + realtime
+  let myChatMutedRoom = null; // roomId where THIS device is currently chat-muted
+  let myBannedRooms = {}; // roomId -> true (this live only)
+  function modKey(id, name) {
+    if (id) return "id:" + id;
+    return "nm:" + String(name || "").toLowerCase();
+  }
+  function roomMap(bucket, roomId) {
+    if (!roomId) return null;
+    if (!bucket[roomId]) bucket[roomId] = { byId: {}, byName: {} };
+    return bucket[roomId];
+  }
+  function modMatch(m, id, name) {
+    if (!m) return false;
+    if (id && m.byId[id]) return true;
+    const n = String(name || "").toLowerCase();
+    if (n && m.byName[n]) return true;
+    return false;
+  }
+  function myId() { return (currentUser && currentUser.id) || null; }
+  function myName() { return currentName || "guest"; }
+  function isChatMuted(roomId) {
+    if (myChatMutedRoom && myChatMutedRoom === roomId) return true;
+    return modMatch(chatMutedByRoom[roomId], myId(), myName());
+  }
+  function isLiveBanned(roomId) { return !!myBannedRooms[roomId]; }
+  function trackRoomUser(roomId, name, id) {
+    if (!roomId || !name) return;
+    try {
+      if (!roomUserIds[roomId]) roomUserIds[roomId] = {};
+      if (id) roomUserIds[roomId][name] = id;
+      else if (!(name in roomUserIds[roomId])) roomUserIds[roomId][name] = null;
+    } catch (e) {}
+  }
+  function chatUsers(roomId) {
+    const out = [];
+    try {
+      const m = roomUserIds[roomId || chatRoomId] || {};
+      Object.keys(m).forEach(n => out.push({ name: n, id: m[n] || null }));
+    } catch (e) {}
+    return out;
+  }
+  function clearLiveMods(roomId) {
+    if (!roomId) return;
+    try { delete chatMutedByRoom[roomId]; } catch (e) {}
+    try { delete liveBannedByRoom[roomId]; } catch (e) {}
+    try { delete invitedGuests[roomId]; } catch (e) {}
+    if (myChatMutedRoom === roomId) myChatMutedRoom = null;
+  }
+  // Host actions (call these from the host's device).
+  async function inviteGuest(user, video) {
+    const name = String((user && user.name) || user || "").slice(0, 24);
+    const uid = (user && user.id) || null;
+    if (!name && !uid) return false;
+    const roomId = hostLocalId || viewingId;
+    if (roomId) {
+      if (!invitedGuests[roomId]) invitedGuests[roomId] = {};
+      invitedGuests[roomId][modKey(uid, name)] = { video: !!video, until: Date.now() + 120000 };
+    }
+    await publishJson(hostRoom, { t: "guest_invite", forId: uid, forName: name, video: !!video });
+    say("Invited " + (name || "viewer") + (video ? " on camera 📹" : " on mic 🎙"));
+    return true;
+  }
+  async function muteGuestMic() {
+    try { await publishJson(hostRoom, { t: "guest_mute", for: hostGuestIdent || "" }); } catch (e) {}
+    say("Guest muted 🔇");
+  }
+  async function kickGuest() {
+    try { await publishJson(hostRoom, { t: "guest_kick" }); } catch (e) {}
+    hostGuestIdent = null;
+    say("Guest removed from stage");
+  }
+  async function muteChatUser(user) {
+    const name = String((user && user.name) || user || "");
+    const uid = (user && user.id) || null;
+    const roomId = hostLocalId || viewingId;
+    if (!roomId) return false;
+    const m = roomMap(chatMutedByRoom, roomId);
+    if (uid) m.byId[uid] = true; else if (name) m.byName[name.toLowerCase()] = true;
+    await publishJson(hostRoom, { t: "chat_mute", forId: uid, forName: name, room: roomId });
+    say("Muted " + (name || "viewer") + " in chat");
+    return true;
+  }
+  async function unmuteChatUser(user) {
+    const name = String((user && user.name) || user || "");
+    const uid = (user && user.id) || null;
+    const roomId = hostLocalId || viewingId;
+    if (!roomId) return false;
+    const m = chatMutedByRoom[roomId];
+    if (m) { if (uid) delete m.byId[uid]; if (name) delete m.byName[name.toLowerCase()]; }
+    await publishJson(hostRoom, { t: "chat_unmute", forId: uid, forName: name, room: roomId });
+    say("Unmuted " + (name || "viewer"));
+    return true;
+  }
+  async function banUserLive(user) {
+    const name = String((user && user.name) || user || "");
+    const uid = (user && user.id) || null;
+    const roomId = hostLocalId || viewingId;
+    if (!roomId) return false;
+    const m = roomMap(liveBannedByRoom, roomId);
+    if (uid) m.byId[uid] = true; else if (name) m.byName[name.toLowerCase()] = true;
+    await publishJson(hostRoom, { t: "live_ban", forId: uid, forName: name, room: roomId });
+    say("Banned " + (name || "viewer") + " from this live");
+    return true;
+  }
+  async function unbanUserLive(user) {
+    const name = String((user && user.name) || user || "");
+    const uid = (user && user.id) || null;
+    const roomId = hostLocalId || viewingId;
+    if (!roomId) return false;
+    const m = liveBannedByRoom[roomId];
+    if (m) { if (uid) delete m.byId[uid]; if (name) delete m.byName[name.toLowerCase()]; }
+    await publishJson(hostRoom, { t: "live_unban", forId: uid, forName: name, room: roomId });
+    say("Unbanned " + (name || "viewer"));
+    return true;
   }
   // ---------- Auth + account ----------
   let currentUser = null;   // supabase auth user
@@ -3171,7 +3818,11 @@ a{color:var(--main)}
   let chatRoomId = null, chatChannel = null;
   const recentOwn = [];
   function chatKey(u, b) { return u + "|" + b; }
-  function addChatLine(user, body) {
+  function addChatLine(user, body, uid) {
+    const rid = chatRoomId;
+    trackRoomUser(rid, user, uid);
+    if (rid && (modMatch(chatMutedByRoom[rid], uid, user) || modMatch(liveBannedByRoom[rid], uid, user))) return; // host-muted/banned: hidden
+    try { document.dispatchEvent(new CustomEvent("livefans:chatters-changed", { detail: { roomId: rid } })); } catch (e) {}
     if (window.Livesify && window.Livesify.addChat) window.Livesify.addChat(user, body);
   }
   async function openChatRoom(id) {
@@ -3180,9 +3831,9 @@ a{color:var(--main)}
     chatRoomId = id;
     try {
       const sb = await loadSB();
-      const res = await sb.from("room_messages").select("username,body")
+      const res = await sb.from("room_messages").select("username,body,user_id")
         .eq("room_id", id).order("created_at", { ascending: false }).limit(50);
-      if (!res.error && res.data) res.data.reverse().forEach(m => addChatLine(m.username || "guest", m.body || ""));
+      if (!res.error && res.data) res.data.reverse().forEach(m => addChatLine(m.username || "guest", m.body || "", m.user_id || null));
       chatChannel = sb.channel("chat-" + id)
         .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_messages", filter: "room_id=eq." + id },
           (p) => {
@@ -3194,7 +3845,7 @@ a{color:var(--main)}
                 if (now - recentOwn[i].t > 8000) recentOwn.splice(i, 1);
                 else if (recentOwn[i].k === k) { recentOwn.splice(i, 1); return; }
               }
-              addChatLine(m.username || "guest", m.body || "");
+              addChatLine(m.username || "guest", m.body || "", m.user_id || null);
             } catch (e) {}
           })
         .subscribe();
@@ -3209,9 +3860,11 @@ a{color:var(--main)}
     if (!backendReady()) return false; // local fallback in elive.js
     if (!currentUser) { openLogin(); say("Login to join the chat"); return true; }
     if (!chatRoomId) return false;
+    if (myBannedRooms[chatRoomId]) { say("Host removed you from this live"); return true; }
+    if (isChatMuted(chatRoomId)) { say("Host muted you in chat 🔇"); return true; }
     const body = String(text).slice(0, 200);
     recentOwn.push({ k: chatKey(currentUser.id, body), t: Date.now() });
-    addChatLine(currentName, body); // optimistic (realtime echo skipped via recentOwn)
+    addChatLine(currentName, body, currentUser.id); // optimistic (realtime echo skipped via recentOwn)
     (async () => {
       try {
         const sb = await loadSB();
@@ -3342,6 +3995,7 @@ a{color:var(--main)}
       const c = cfg();
       const token = await mintToken(rnd("viewer"), lkName, false);
       viewerRoom = new LK.Room({ adaptiveStream: true });
+      viewerRoom.on("dataReceived", (payload) => { onViewerData(payload); });
       viewerRoom.on(LK.RoomEvent.TrackSubscribed, (track, pub, participant) => {
         if (showGuestTrack(track, participant)) return; // guest → PiP
         if (track.kind === LK.Track.Kind.Video) {
@@ -3464,6 +4118,27 @@ a{color:var(--main)}
       window.Livesify.guestJoin = guestJoin;
       window.Livesify.guestLeave = guestLeave;
       window.Livesify.isGuesting = isGuesting;
+      window.Livesify.isGuestWaiting = isGuestWaiting;
+      window.Livesify.approveGuest = approveGuest;
+      window.Livesify.declineGuest = declineGuest;
+      window.Livesify.myId = function () { return myId(); };
+      window.Livesify.myName = function () { return myName(); };
+      window.Livesify.chatUsers = chatUsers;
+      window.Livesify.inviteGuest = inviteGuest;
+      window.Livesify.muteGuestMic = muteGuestMic;
+      window.Livesify.kickGuest = kickGuest;
+      window.Livesify.muteChatUser = muteChatUser;
+      window.Livesify.unmuteChatUser = unmuteChatUser;
+      window.Livesify.banUserLive = banUserLive;
+      window.Livesify.unbanUserLive = unbanUserLive;
+      window.Livesify.isChatMuted = isChatMuted;
+      window.Livesify.isLiveBanned = isLiveBanned;
+      window.Livesify.modState = function (roomId) {
+        return {
+          muted: chatMutedByRoom[roomId] || { byId: {}, byName: {} },
+          banned: liveBannedByRoom[roomId] || { byId: {}, byName: {} }
+        };
+      };
     }
     const bb = $("#bioBtn");
     if (bb) bb.addEventListener("click", async () => {
@@ -3544,6 +4219,7 @@ a{color:var(--main)}
   if (document.readyState !== "loading") boot();
   else document.addEventListener("DOMContentLoaded", boot);
 })();
+
 </script>
 </body>
 </html>
