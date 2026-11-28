@@ -142,6 +142,7 @@ main{flex:1;padding:.8rem .8rem 5.2rem}
 #walletModal input{background:var(--card2);border:1px solid var(--line);
   color:var(--text);border-radius:10px;padding:.6rem .7rem;font-size:.9rem}
 #hostPreview{width:100%;aspect-ratio:4/3;background:#000;border-radius:12px;margin:.6rem 0;object-fit:cover}
+#hostPreview.mirror,#roomVideo.mirror{transform:scaleX(-1)} /* front camera = mirrored selfie view */
 #hostModal input,#hostModal select{width:100%;background:var(--card2);border:1px solid var(--line);
   color:var(--text);border-radius:10px;padding:.6rem .8rem;margin:.25rem 0;font-size:.95rem}
 #roomVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
@@ -1928,6 +1929,7 @@ a{color:var(--main)}
       const v = $("#hostPreview");
       v.srcObject = stream;
       try { await v.play(); } catch (e) {}
+      updateMirror();
       if (st) st.textContent = "Camera on. Press Start Live when ready.";
     } catch (e) {
       if (st) st.textContent = "Camera blocked — allow camera + mic access, then try again.";
@@ -1975,10 +1977,21 @@ a{color:var(--main)}
       if (st) st.textContent = "Camera: " + label + ". Press Start Live when ready.";
       const sw = $("#switchCamBtn");
       if (sw) sw.textContent = camFacing === "user" ? "🔄 Rear camera" : "🔄 Front camera";
+      updateMirror();
     } catch (e) {
       camFacing = camFacing === "user" ? "environment" : "user"; // revert on failure
       if (st) st.textContent = "Can't switch camera on this device.";
     }
+  }
+
+  // Mirrored selfie view for the front camera (preview + the host's own
+  // room view). Viewers watching someone else always see it unmirrored.
+  function updateMirror() {
+    const front = camFacing === "user";
+    const pv = $("#hostPreview");
+    if (pv) pv.classList.toggle("mirror", front);
+    const rv = $("#roomVideo");
+    if (rv) rv.classList.toggle("mirror", front && !!hostRoom && viewingId === hostLocalId);
   }
 
   async function startLive() {
@@ -2422,7 +2435,7 @@ a{color:var(--main)}
   // ---------- Viewer ----------
   function resetPlayer() {
     const v = $("#roomVideo"), p = $("#roomPlaceholder");
-    try { if (v) { v.srcObject = null; v.hidden = true; } } catch (e) {}
+    try { if (v) { v.srcObject = null; v.hidden = true; v.classList.remove("mirror"); } } catch (e) {}
     if (p) p.hidden = false;
   }
 
@@ -2442,6 +2455,7 @@ a{color:var(--main)}
           track.attach(v);
           if (v) v.hidden = false;
           if (p) p.hidden = true;
+          updateMirror();
         }
         if (track.kind === LK.Track.Kind.Audio) track.attach();
       });
@@ -2557,6 +2571,7 @@ a{color:var(--main)}
     });
     window.addEventListener("pagehide", () => { if (hostRoom) enterPiP(); });
     refreshBioBtn();
+    updateMirror(); // default = front camera → mirrored preview
     if (bioEnrolled()) { const l = $("#bioLock"); if (l) l.hidden = false; }
   }
 
