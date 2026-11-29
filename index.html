@@ -811,11 +811,12 @@ a{color:var(--main)}
     }
     currentRoom = h;
     const mine = !!h.owner; // this device is hosting this room
+    let deadOwn = false; // shown after the fresh-room reset below (which hides all sheets)
     if (mine && window.Livesify && window.Livesify.adoptRoom && window.Livesify.adoptRoom(id)) {
       if (window.Livesify.isPublishing && window.Livesify.isPublishing()) toast("Back in your room — End Live inside to stop the stream");
       else {
         toast("Connection lost — pick Resume Live or End Live");
-        try { const hls = document.getElementById("hostLeaveSheet"); if (hls && !hls.dataset.locked) hls.hidden = false; } catch (e) {}
+        deadOwn = true;
       }
     }
     $("#roomCover").style.background = h.grad;
@@ -856,6 +857,7 @@ a{color:var(--main)}
     setEndedBanner(false);
     setStandby(false);
     try { const hls0 = $("#hostLeaveSheet"); if (hls0) hls0.hidden = true; } catch (e0) {}
+    if (deadOwn) { try { const hld = document.getElementById("hostLeaveSheet"); if (hld && !hld.dataset.locked) hld.hidden = false; } catch (e0b) {} }
     try { const dbn0 = $("#demoBanner"); if (dbn0) dbn0.remove(); } catch (e0) {} // demo banner deleted: host view never shows it
     try { window.__demoDismissed = null; window.__demoKey = ""; } catch (e) {}
     const ph0 = $("#roomPlaceholder");
@@ -1384,9 +1386,18 @@ a{color:var(--main)}
       if (t === "wallet") openWallet(); else go(t);
     }));
     const cb = $("#closeRoom"); if (cb) cb.addEventListener("click", () => {
-      // Host exit -> choice sheet (Resume Live / End Live), never a silent
-      // close. Viewers, or already-ended rooms, close as before.
+      // Host exit: still publishing = just step out (stream continues in
+      // background, NO sheet). Dead connection (back + long gone) = choice
+      // sheet (Resume Live / End Live). Viewers, or ended rooms, close as before.
       if (typeof currentRoom !== "undefined" && currentRoom && currentRoom.owner && !currentRoom._endedShown) {
+        try {
+          if (window.Livesify && window.Livesify.isPublishing && window.Livesify.isPublishing()) {
+            $("#roomOverlay").hidden = true;
+            document.dispatchEvent(new CustomEvent("livefans:room-close"));
+            toast("Still LIVE in background — tap your room to return, End Live to stop");
+            return;
+          }
+        } catch (e) {}
         const ls = $("#hostLeaveSheet");
         if (ls) { ls.hidden = false; return; }
       }
@@ -3687,6 +3698,46 @@ a{color:var(--main)}
   // (TrackSubscribed / ParticipantConnected exit standby automatically).
   let pendingResumeId = null;
   let resuming = false; // resume re-entry guard: one publish per resume
+  let autoTried = false; // one auto-resume attempt per page load (refresh case)
+  let resumeGone = false; // last resume failed because the row is gone (don't offer sheet)
+  // Same-device publish lock: stops a second tab double-publishing the same
+  // room (that was an echo source). Per-tab id in sessionStorage survives a
+  // refresh in the SAME tab but differs in a new tab.
+  let myTabId = null;
+  try { myTabId = sessionStorage.getItem("livesify_tab") || null; } catch (e) {}
+  if (!myTabId) {
+    myTabId = "tab_" + Math.random().toString(36).slice(2, 10);
+    try { sessionStorage.setItem("livesify_tab", myTabId); } catch (e) {}
+  }
+  let pubBeat = null;
+  function pubLockKey(id) { return "livesify_pub_" + id; }
+  function claimPublish(id) {
+    if (!id) return;
+    try { localStorage.setItem(pubLockKey(id), JSON.stringify({ tab: myTabId, at: Date.now() })); } catch (e) {}
+    try { if (pubBeat) clearInterval(pubBeat); } catch (e) {}
+    pubBeat = setInterval(() => {
+      try { localStorage.setItem(pubLockKey(id), JSON.stringify({ tab: myTabId, at: Date.now() })); } catch (e) {}
+    }, 5000);
+  }
+  function releasePublish(id) {
+    try { if (pubBeat) clearInterval(pubBeat); } catch (e) {}
+    pubBeat = null;
+    if (!id) return;
+    try {
+      const raw = localStorage.getItem(pubLockKey(id));
+      if (raw && JSON.parse(raw).tab === myTabId) localStorage.removeItem(pubLockKey(id));
+    } catch (e) {}
+  }
+  function otherTabPublishing(id) {
+    if (!id) return false;
+    try {
+      const raw = localStorage.getItem(pubLockKey(id));
+      if (!raw) return false;
+      const o = JSON.parse(raw);
+      if (!o || o.tab === myTabId) return false;
+      return (Date.now() - (o.at || 0)) < 20000;
+    } catch (e) { return false; }
+  }
   async function checkResume() {
     try {
       if (hostRoom || pendingResumeId || !currentUser) return;
@@ -3697,20 +3748,35 @@ a{color:var(--main)}
         .eq("is_live", true).eq("user_id", currentUser.id)
         .gt("updated_at", cutoff).order("updated_at", { ascending: false }).limit(1);
       if (res.error || !res.data || !res.data.length) return;
-      pendingResumeId = res.data[0].id;
-      // Auto-open my room with the LOCKED choice sheet — no card tap, no
-      // Go Live panel needed. It stays until Resume or End is picked.
+      const rid = res.data[0].id;
+      pendingResumeId = rid;
+      const rb = $("#resumeBtn");
+      const st = $("#hostStatus");
+      // Refresh case: go straight back on air, no sheet. Another tab already
+      // publishing this room → skip (double-publish = echo), manual button stays.
+      if (!autoTried && !otherTabPublishing(rid)) {
+        autoTried = true;
+        resumeGone = false;
+        if (st) st.textContent = "Resuming your live…";
+        let ok = false;
+        try { ok = await resumeLive(rid); } catch (e) { ok = false; }
+        if (ok && hostRoom) return; // back on air — resumeLive already opened the room
+        if (resumeGone) return; // row is gone — toast already shown, nothing to resume
+        pendingResumeId = rid; // resumeLive cleared it on failure — restore for retry
+        if (rb) rb.hidden = false;
+      } else {
+        if (rb) rb.hidden = false;
+        if (st) st.textContent = "Your live \"" + (res.data[0].host_name || "stream") + "\" is still up — tap Resume Live to go back on air.";
+        say("Your live is still up — tap Resume Live");
+      }
+      // Dead connection (back + long gone, or auto-resume failed): the room
+      // opens with the LOCKED choice sheet — stays until Resume/End is picked.
       try {
         if (window.Livesify && window.Livesify.openRoom && window.Livesify.autoHostLeave) {
           window.Livesify.openRoom(pendingResumeId);
           window.Livesify.autoHostLeave(true);
         }
       } catch (e) {}
-      const rb = $("#resumeBtn");
-      if (rb) rb.hidden = false;
-      const st = $("#hostStatus");
-      if (st) st.textContent = "Your live \"" + (res.data[0].host_name || "stream") + "\" is still up — tap Resume Live to go back on air.";
-      say("Your live is still up — tap Resume Live");
     } catch (e) { /* no resume without backend or owner column */ }
   }
   function clearResumeUI() {
@@ -3766,6 +3832,7 @@ a{color:var(--main)}
       pushCamMeta(hostRoom, camFacing === "user");
       hostLocalId = id;
       sessionRooms[id] = row.lk_name;
+      claimPublish(id); // same-device lock: a second tab won't double-publish
       clearResumeUI();
       if (window.Livesify && window.Livesify.addLocalRoom) {
         window.Livesify.addLocalRoom({
@@ -3781,10 +3848,13 @@ a{color:var(--main)}
       if (st) st.textContent = "You're back LIVE.";
       if (btn) { btn.textContent = "End Live"; btn.disabled = false; }
       say("You're back live!");
+      return true;
     } catch (e) {
+      resumeGone = !!e && e.message === "gone";
       clearResumeUI();
       if (st) st.textContent = "Could not resume — that live already ended. Start a new one.";
       say("That live already ended — start a new one");
+      return false;
     } finally {
       resuming = false;
       try { if (rb) rb.disabled = false; } catch (x) {}
@@ -4029,6 +4099,7 @@ a{color:var(--main)}
       const id = "local-" + Date.now().toString(36);
       hostLocalId = id;
       sessionRooms[id] = hostLkName;
+      claimPublish(id); // same-device lock: a second tab won't double-publish
       if (window.Livesify && window.Livesify.addLocalRoom) {
         window.Livesify.addLocalRoom({
           id: id, name: title, country: "", flag: "🔴", tag: tag,
@@ -4052,8 +4123,10 @@ a{color:var(--main)}
   }
 
   async function endLive() {
+    const eid = hostLocalId;
     try { if (hostRoom) hostRoom.disconnect(); } catch (e) {}
     hostRoom = null; hostLkName = null;
+    releasePublish(eid); // free the same-device lock
     clearLiveMods(hostLocalId); // this live's mutes/bans/invites end with it
     hostGuestIdent = null;
     await unpublishRow(hostLocalId); // remove from viewer discovery
@@ -5463,6 +5536,10 @@ a{color:var(--main)}
       if (document.hidden && hostRoom) enterPiP();
     });
     window.addEventListener("pagehide", () => { if (hostRoom) enterPiP(); });
+    // Let a reloaded/new tab take over: drop my publish lock on unload
+    // (the heartbeat would otherwise block auto-resume for ~20s).
+    window.addEventListener("pagehide", () => { try { if (hostLocalId) releasePublish(hostLocalId); } catch (e) {} });
+    window.addEventListener("beforeunload", () => { try { if (hostLocalId) releasePublish(hostLocalId); } catch (e) {} });
     refreshBioBtn();
     updateMirror(); // default = front camera → mirrored preview
     if (bioEnrolled()) { const l = $("#bioLock"); if (l) l.hidden = false; }
