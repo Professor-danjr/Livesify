@@ -1179,6 +1179,7 @@ a{color:var(--main)}
     try {
       const d = e && e.detail ? e.detail : {};
       if (!d.roomId || !currentRoom || currentRoom.id !== d.roomId) return;
+      if (currentRoom.owner) return; // host never waits for themselves
       setStandby(true, d.until);
     } catch (err) {}
   });
@@ -5214,6 +5215,7 @@ a{color:var(--main)}
   }
   function enterStandby(id) {
     if (!id || viewingId !== id || inStandby) return;
+    if (id === hostLocalId) return; // my own room: the host side never goes standby (Resume/End sheet owns that state)
     inStandby = true;
     document.dispatchEvent(new CustomEvent("livefans:room-standby",
       { detail: { roomId: id, until: Date.now() + STANDBY_MS } }));
