@@ -813,7 +813,10 @@ a{color:var(--main)}
     const mine = !!h.owner; // this device is hosting this room
     if (mine && window.Livesify && window.Livesify.adoptRoom && window.Livesify.adoptRoom(id)) {
       if (window.Livesify.isPublishing && window.Livesify.isPublishing()) toast("Back in your room — End Live inside to stop the stream");
-      else toast("Connection lost on refresh — tap \u2715 then Resume Live");
+      else {
+        toast("Connection lost — pick Resume Live or End Live");
+        try { const hls = document.getElementById("hostLeaveSheet"); if (hls && !hls.dataset.locked) hls.hidden = false; } catch (e) {}
+      }
     }
     $("#roomCover").style.background = h.grad;
     $("#roomAvatar").textContent = h.name[0];
@@ -1120,12 +1123,32 @@ a{color:var(--main)}
       currentRoom = null;
       $("#roomOverlay").hidden = true;
       try { const hls1 = $("#hostLeaveSheet"); if (hls1) hls1.hidden = true; } catch (e1) {}
+      try { setLeaveLocked(false); } catch (e1b) {}
       setEndedBanner(false);
       setStandby(false);
       document.dispatchEvent(new CustomEvent("livefans:room-close"));
     }
   }
 
+  // Host-leave sheet lock (top level so both boot handlers and the
+  // window.Livesify.autoHostLeave API can use it): when auto-shown after
+  // refresh/back the sheet cannot be dismissed until Resume/End is picked.
+  function setLeaveLocked(on) {
+    try {
+      const ls = document.getElementById("hostLeaveSheet");
+      if (!ls) return;
+      if (on) {
+        ls.dataset.locked = "1";
+        const x = ls.querySelector("[data-closesheet]");
+        if (x) x.style.display = "none";
+        if (window.Livesify && window.Livesify.trapBack) window.Livesify.trapBack();
+      } else {
+        delete ls.dataset.locked;
+        const x = ls.querySelector("[data-closesheet]");
+        if (x) x.style.display = "";
+      }
+    } catch (e) {}
+  }
   // "Standby" overlay: the host stepped away (back button / backgrounded tab).
   // If nothing returns within 60s, live.js auto-ends the room.
   let standbyIv = null;
@@ -1371,15 +1394,35 @@ a{color:var(--main)}
       $("#roomOverlay").hidden = true;
       document.dispatchEvent(new CustomEvent("livefans:room-close"));
     });
-    const lrb = $("#leaveResumeBtn"); if (lrb) lrb.addEventListener("click", () => {
-      const ls = $("#hostLeaveSheet"); if (ls) ls.hidden = true;
+    // Lock helper lives at top level (setLeaveLocked) — see above closeRoomIf.
+    const lrb = $("#leaveResumeBtn"); if (lrb) lrb.addEventListener("click", async () => {
+      const ls = document.getElementById("hostLeaveSheet");
+      const locked = !!(ls && ls.dataset.locked);
       try {
-        if (window.Livesify && window.Livesify.isPublishing && window.Livesify.isPublishing()) return; // still live — stay in room
-        if (window.Livesify && window.Livesify.resumeLive && typeof currentRoom !== "undefined" && currentRoom) window.Livesify.resumeLive(currentRoom.id);
+        if (window.Livesify && window.Livesify.isPublishing && window.Livesify.isPublishing()) {
+          if (ls) ls.hidden = true;
+          setLeaveLocked(false);
+          return; // still live — stay in room
+        }
+        if (window.Livesify && window.Livesify.resumeLive && typeof currentRoom !== "undefined" && currentRoom) await window.Livesify.resumeLive(currentRoom.id);
       } catch (e) {}
+      try {
+        if (window.Livesify && window.Livesify.isPublishing && window.Livesify.isPublishing()) {
+          if (ls) ls.hidden = true;
+          setLeaveLocked(false);
+        } else if (locked) {
+          // Resume failed (row gone): close the dead room, unlock.
+          setLeaveLocked(false);
+          if (ls) ls.hidden = true;
+          toast("That live already ended");
+          $("#roomOverlay").hidden = true;
+          document.dispatchEvent(new CustomEvent("livefans:room-close"));
+        } else if (ls) ls.hidden = true;
+      } catch (e) { try { if (ls) ls.hidden = true; } catch (x) {} }
     });
     const leb = $("#leaveEndBtn"); if (leb) leb.addEventListener("click", () => {
       const ls = $("#hostLeaveSheet"); if (ls) ls.hidden = true;
+      setLeaveLocked(false);
       document.dispatchEvent(new CustomEvent("livefans:host-end"));
     });
     const heb = $("#endLiveBtn");
@@ -1616,8 +1659,16 @@ a{color:var(--main)}
       const t = e && e.target;
       if (!t || !t.getAttribute) return;
       const cs = t.getAttribute("data-closesheet");
+      // Locked host-leave sheet: X and backdrop do nothing until Resume/End.
+      if (cs === "hostLeaveSheet") {
+        const lck = document.getElementById("hostLeaveSheet");
+        if (lck && lck.dataset.locked) return;
+      }
       if (cs) { const s = document.getElementById(cs); if (s) s.hidden = true; }
-      if (t.classList && t.classList.contains("rsheet")) t.hidden = true;
+      if (t.classList && t.classList.contains("rsheet")) {
+        if (t.id === "hostLeaveSheet" && t.dataset.locked) return;
+        t.hidden = true;
+      }
     });
     const wm = $("#walletModal");
     const wc = $("#closeWallet"); if (wc) wc.addEventListener("click", () => { wm.hidden = true; try { releaseBack(); } catch (e) {} });
@@ -1866,6 +1917,14 @@ a{color:var(--main)}
   window.Livesify = { go: go, openWallet: openWallet, credit: credit, syncCoins: syncCoins, METHODS: METHODS,
     addLocalRoom: addLocalRoom, removeLocalRoom: removeLocalRoom,
     openRoom: openRoom, closeRoomIf: closeRoomIf, addChat: addChat,
+    autoHostLeave: function (on) {
+      try {
+        const ls = document.getElementById("hostLeaveSheet");
+        if (!ls) return;
+        if (on) { ls.hidden = false; setLeaveLocked(true); }
+        else setLeaveLocked(false);
+      } catch (e) {}
+    },
     showNotice: showNotice };
   if (document.readyState !== "loading") boot();
   else document.addEventListener("DOMContentLoaded", boot);
@@ -3619,6 +3678,7 @@ a{color:var(--main)}
   async function checkResume() {
     try {
       if (hostRoom || pendingResumeId || !currentUser) return;
+      try { await fetchRooms(); } catch (e) {} // cards first, so openRoom finds mine
       const sb = await loadSB();
       const cutoff = new Date(Date.now() - STALE_MS).toISOString();
       const res = await sb.from("rooms").select("id,lk_name,host_name,updated_at")
@@ -3626,6 +3686,14 @@ a{color:var(--main)}
         .gt("updated_at", cutoff).order("updated_at", { ascending: false }).limit(1);
       if (res.error || !res.data || !res.data.length) return;
       pendingResumeId = res.data[0].id;
+      // Auto-open my room with the LOCKED choice sheet — no card tap, no
+      // Go Live panel needed. It stays until Resume or End is picked.
+      try {
+        if (window.Livesify && window.Livesify.openRoom && window.Livesify.autoHostLeave) {
+          window.Livesify.openRoom(pendingResumeId);
+          window.Livesify.autoHostLeave(true);
+        }
+      } catch (e) {}
       const rb = $("#resumeBtn");
       if (rb) rb.hidden = false;
       const st = $("#hostStatus");
