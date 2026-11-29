@@ -5168,10 +5168,12 @@ a{color:var(--main)}
           updateMirror();
         }
         if (track.kind === LK.Track.Kind.Audio) {
-          // While I'M publishing this room the viewer link stays silent —
-          // otherwise my own mic comes back as echo. Guests still reach me
-          // through the publish connection (showGuestTrack).
-          if (viewingId === hostLocalId && hostRoom) return;
+          // My own room NEVER plays program audio on this device — my mic is
+          // the source, so any playback here is feedback/echo (fresh live,
+          // dead-state subscribe, second tab, or post-resume — all covered).
+          // Guests still reach me through the publish connection
+          // (showGuestTrack); viewers are unaffected (their hostLocalId is null).
+          if (viewingId && viewingId === hostLocalId) return;
           track.attach();
         }
       });
