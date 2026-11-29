@@ -1913,9 +1913,19 @@ a{color:var(--main)}
     } catch (e) {}
   }
 
+  // Own-room check for the streaming layer: survives refresh (owner flag comes
+  // from the Supabase row's user_id, not from in-memory publish state).
+  function isOwnRoom(id) {
+    try {
+      const h = HOSTS.find(x => x.id === id);
+      return !!(h && h.owner);
+    } catch (e) { return false; }
+  }
+
   function openWallet() { renderWallet(); renderPackages(); $("#walletModal").hidden = false; try { if (window.Livesify && window.Livesify.fitSheets) window.Livesify.fitSheets(); } catch (e) {} try { if (window.Livesify && window.Livesify.refreshBalance) window.Livesify.refreshBalance(); } catch (e) {} try { if (window.Livesify && window.Livesify.trapBack) window.Livesify.trapBack(); } catch (e) {} }
 
   window.Livesify = { go: go, openWallet: openWallet, credit: credit, syncCoins: syncCoins, METHODS: METHODS,
+    isOwnRoom: isOwnRoom,
     addLocalRoom: addLocalRoom, removeLocalRoom: removeLocalRoom,
     openRoom: openRoom, closeRoomIf: closeRoomIf, addChat: addChat,
     autoHostLeave: function (on) {
@@ -3720,6 +3730,7 @@ a{color:var(--main)}
     const btn = $("#startBtn"), rb = $("#resumeBtn"), lrb = $("#leaveResumeBtn");
     if (resuming) return; // double-tap guard: never publish twice
     resuming = true;
+    detachViewerSilent(); // silence the dead-state self-viewer FIRST: its audio element echoes until killed
     try {
       if (st) st.textContent = "Resuming…";
       if (rb) rb.disabled = true;
@@ -3859,13 +3870,15 @@ a{color:var(--main)}
     const st = $("#hostStatus");
     try {
       // Modest 720p/30fps: starts faster and encodes with less delay than
-      // the phone's default (often 4K) resolution.
+      // the phone's default (often 4K) resolution. Echo cancellation + noise
+      // suppression stay ON so the speaker doesn't feed back into the mic.
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 1280 }, height: { ideal: 720 },
                  frameRate: { ideal: 30 }, facingMode: { ideal: camFacing } },
-        audio: true
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
       });
       const v = $("#hostPreview");
+      v.muted = true; // preview must never play the live mic out the speaker
       v.srcObject = stream;
       try { await v.play(); } catch (e) {}
       updateMirror();
@@ -5126,12 +5139,24 @@ a{color:var(--main)}
     if (p) p.hidden = false;
   }
 
+  // Own-room check that survives a refresh: hostLocalId is null until we
+  // publish again, but the room card already knows owner=true (set from the
+  // Supabase row's user_id in upsertRemote before openRoom runs).
+  function isOwnRoomId(id) {
+    if (!id) return false;
+    if (id === hostLocalId) return true;
+    try {
+      if (window.Livesify && window.Livesify.isOwnRoom && window.Livesify.isOwnRoom(id)) return true;
+    } catch (e) {}
+    return false;
+  }
+
   async function attachViewer(roomId) {
-    resetPlayer();
+    detachViewerSilent(); // never stack two viewer conns: the leaked one's audio kept playing = echo
     viewingId = roomId;
     // Owner watches the LOCAL preview stream: zero network round-trip delay.
     // (Everyone else still subscribes to the published stream below.)
-    if (roomId === hostLocalId) {
+    if (isOwnRoomId(roomId)) {
       const pv = $("#hostPreview");
       if (pv && pv.srcObject) {
         const v = $("#roomVideo"), p = $("#roomPlaceholder");
@@ -5142,8 +5167,17 @@ a{color:var(--main)}
           v.hidden = false; if (p) p.hidden = true;
           updateMirror();
           return;
-        } catch (e) { /* fall through to network subscribe */ }
+        } catch (e) { /* fall through to reconnecting placeholder */ }
       }
+      // My own room but no local preview (dead state after refresh/back):
+      // NEVER subscribe with audio — that subscribe plays my own mic back
+      // (fresh live has no echo, resume echoes = this path). Show a
+      // reconnecting placeholder until Resume republishes.
+      try {
+        const p = $("#roomPlaceholder");
+        if (p) { p.hidden = false; p.innerHTML = '<span class="big">📡</span><br>Reconnecting… tap Resume Live'; }
+      } catch (e) {}
+      return;
     }
     const lkName = sessionRooms[roomId] || lkByRoom[roomId];
     if (!lkName || !backendReady()) return; // unknown room id
@@ -5171,9 +5205,11 @@ a{color:var(--main)}
           // My own room NEVER plays program audio on this device — my mic is
           // the source, so any playback here is feedback/echo (fresh live,
           // dead-state subscribe, second tab, or post-resume — all covered).
-          // Guests still reach me through the publish connection
-          // (showGuestTrack); viewers are unaffected (their hostLocalId is null).
-          if (viewingId && viewingId === hostLocalId) return;
+          // isOwnRoomId (not just hostLocalId) also covers a second tab that
+          // never published (hostLocalId null there). Guests still reach me
+          // through the publish connection (showGuestTrack); real viewers are
+          // unaffected (their isOwnRoomId is false).
+          if (isOwnRoomId(viewingId)) return;
           track.attach();
         }
       });
@@ -5213,12 +5249,46 @@ a{color:var(--main)}
     }
   }
 
-  function detachViewer() {
-    try { if (viewerRoom) viewerRoom.disconnect(); } catch (e) {}
+  function killOrphanAudio() {
+    // LiveKit track.attach() with no element creates anonymous <audio> tags
+    // appended to the body. Room.disconnect() does not always remove/stop
+    // them, so a dead self-viewer kept playing the host mic = echo after
+    // resume. Only anonymous playback elements are removed, never UI.
+    try {
+      document.querySelectorAll("audio").forEach(a => {
+        try {
+          if (a.id) { try { a.pause(); } catch (e2) {} return; }
+          try { a.pause(); } catch (e2) {}
+          try { a.srcObject = null; } catch (e2) {}
+          a.remove();
+        } catch (e) {}
+      });
+    } catch (e) {}
+  }
+  function detachViewerSilent() {
+    // Tear down the viewer connection WITHOUT clearing viewingId (attachViewer
+    // sets it right after) and without touching the guest session.
+    try {
+      if (viewerRoom) {
+        try {
+          viewerRoom.remoteParticipants.forEach(p => {
+            try {
+              p.audioTrackPublications.forEach(pub => { try { if (pub.track) pub.track.detach(); } catch (e) {} });
+              p.videoTrackPublications.forEach(pub => { try { if (pub.track) pub.track.detach(); } catch (e) {} });
+            } catch (e) {}
+          });
+        } catch (e) {}
+        try { viewerRoom.disconnect(); } catch (e) {}
+      }
+    } catch (e) {}
     viewerRoom = null;
-    viewingId = null;
+    killOrphanAudio();
     resetPlayer();
     inStandby = false; clearStandbyTimers();
+  }
+  function detachViewer() {
+    detachViewerSilent();
+    viewingId = null;
     guestLeave(); // leaving the room also steps down from Guest Live
   }
 
@@ -5235,6 +5305,7 @@ a{color:var(--main)}
   function enterStandby(id) {
     if (!id || viewingId !== id || inStandby) return;
     if (id === hostLocalId) return; // my own room: the host side never goes standby (Resume/End sheet owns that state)
+    if (isOwnRoomId(id)) return; // same, but survives refresh (hostLocalId still null)
     inStandby = true;
     document.dispatchEvent(new CustomEvent("livefans:room-standby",
       { detail: { roomId: id, until: Date.now() + STANDBY_MS } }));
