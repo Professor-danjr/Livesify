@@ -3760,6 +3760,7 @@ a{color:var(--main)}
         });
       }
       await publishRow(id); // fresh heartbeat — the row stays listed
+      detachViewer(); // drop the dead-state self-viewer: its subscribed mic audio would echo
       if (window.Livesify && window.Livesify.openRoom) window.Livesify.openRoom(id);
       $("#hostModal").hidden = true;
       if (st) st.textContent = "You're back LIVE.";
@@ -4036,6 +4037,7 @@ a{color:var(--main)}
     clearLiveMods(hostLocalId); // this live's mutes/bans/invites end with it
     hostGuestIdent = null;
     await unpublishRow(hostLocalId); // remove from viewer discovery
+  detachViewer(); // drop any self-viewer connection too
     if (window.Livesify && window.Livesify.closeRoomIf) window.Livesify.closeRoomIf(hostLocalId);
     if (hostLocalId && window.Livesify && window.Livesify.removeLocalRoom) {
       window.Livesify.removeLocalRoom(hostLocalId);
@@ -5128,6 +5130,7 @@ a{color:var(--main)}
         const v = $("#roomVideo"), p = $("#roomPlaceholder");
         try {
           v.srcObject = pv.srcObject;
+          v.muted = true; // own mic stays out of my speaker (no sidetone/feedback)
           await v.play();
           v.hidden = false; if (p) p.hidden = true;
           updateMirror();
@@ -5147,6 +5150,7 @@ a{color:var(--main)}
         if (showGuestTrack(track, participant)) return; // guest → PiP
         if (track.kind === LK.Track.Kind.Video) {
           const v = $("#roomVideo"), p = $("#roomPlaceholder");
+          if (v) v.muted = false; // viewer ears on (owner-local path mutes this same element)
           track.attach(v);
           if (v) v.hidden = false;
           if (p) p.hidden = true;
@@ -5156,7 +5160,13 @@ a{color:var(--main)}
           exitStandby(viewingId); // host is back (or first frames arrived)
           updateMirror();
         }
-        if (track.kind === LK.Track.Kind.Audio) track.attach();
+        if (track.kind === LK.Track.Kind.Audio) {
+          // While I'M publishing this room the viewer link stays silent —
+          // otherwise my own mic comes back as echo. Guests still reach me
+          // through the publish connection (showGuestTrack).
+          if (viewingId === hostLocalId && hostRoom) return;
+          track.attach();
+        }
       });
       // Host switched front/rear mid-stream — re-mirror without rejoining.
       viewerRoom.on(LK.RoomEvent.ParticipantMetadataChanged, (participant) => {
