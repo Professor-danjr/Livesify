@@ -443,6 +443,17 @@ a{color:var(--main)}
           <div id="hostGuestCtrls" hidden style="text-align:center"></div>
         </div>
       </div>
+      <div class="rsheet" id="hostLeaveSheet" hidden>
+        <div class="rsheet-box" style="text-align:center">
+          <div class="grab"></div>
+          <div style="display:flex;align-items:center"><span style="flex:1"></span><h3 style="margin:.2rem 0">📡 Your live is still running</h3><span style="flex:1"></span><button class="iconbtn" data-closesheet="hostLeaveSheet" type="button">✕</button></div>
+          <div class="muted">Umalis ka sa room pero tuloy ang stream — bumalik ka o tapusin mo.</div>
+          <div class="btnrow" style="justify-content:center;margin-top:1rem">
+            <button class="paybtn" id="leaveResumeBtn" type="button">⏺ Resume Live</button>
+            <button class="ghostbtn" id="leaveEndBtn" type="button">End Live</button>
+          </div>
+        </div>
+      </div>
       <div id="inviteBanner" hidden style="position:absolute;left:.7rem;right:5.4rem;bottom:12.5rem;z-index:9;background:rgba(0,0,0,.82);border:1px solid var(--line);border-radius:12px;padding:.6rem .7rem;display:flex;gap:.5rem;align-items:center;backdrop-filter:blur(6px)">
         <span id="inviteText" style="flex:1;min-width:0;font-size:.82rem;font-weight:700">Host invited you as guest</span>
         <button class="paybtn" id="inviteAcceptBtn" type="button" style="padding:.4rem .7rem">Join</button>
@@ -802,7 +813,7 @@ a{color:var(--main)}
     const mine = !!h.owner; // this device is hosting this room
     if (mine && window.Livesify && window.Livesify.adoptRoom && window.Livesify.adoptRoom(id)) {
       if (window.Livesify.isPublishing && window.Livesify.isPublishing()) toast("Back in your room — End Live inside to stop the stream");
-      else toast("Connection lost on refresh — buksan ang Go Live at i-tap ang Resume Live");
+      else toast("Connection lost on refresh — tap \u2715 then Resume Live");
     }
     $("#roomCover").style.background = h.grad;
     $("#roomAvatar").textContent = h.name[0];
@@ -841,6 +852,7 @@ a{color:var(--main)}
     hideInvite();
     setEndedBanner(false);
     setStandby(false);
+    try { const hls0 = $("#hostLeaveSheet"); if (hls0) hls0.hidden = true; } catch (e0) {}
     try { const dbn0 = $("#demoBanner"); if (dbn0) dbn0.remove(); } catch (e0) {} // demo banner deleted: host view never shows it
     try { window.__demoDismissed = null; window.__demoKey = ""; } catch (e) {}
     const ph0 = $("#roomPlaceholder");
@@ -1107,6 +1119,7 @@ a{color:var(--main)}
     if (currentRoom && currentRoom.id === id) {
       currentRoom = null;
       $("#roomOverlay").hidden = true;
+      try { const hls1 = $("#hostLeaveSheet"); if (hls1) hls1.hidden = true; } catch (e1) {}
       setEndedBanner(false);
       setStandby(false);
       document.dispatchEvent(new CustomEvent("livefans:room-close"));
@@ -1347,10 +1360,27 @@ a{color:var(--main)}
       if (t === "wallet") openWallet(); else go(t);
     }));
     const cb = $("#closeRoom"); if (cb) cb.addEventListener("click", () => {
+      // Host exit -> choice sheet (Resume Live / End Live), never a silent
+      // close. Viewers, or already-ended rooms, close as before.
+      if (typeof currentRoom !== "undefined" && currentRoom && currentRoom.owner && !currentRoom._endedShown) {
+        const ls = $("#hostLeaveSheet");
+        if (ls) { ls.hidden = false; return; }
+      }
       if (window.Livesify && window.Livesify.isPublishing && window.Livesify.isPublishing())
         toast("Still LIVE in background — tap your room to return, End Live to stop");
       $("#roomOverlay").hidden = true;
       document.dispatchEvent(new CustomEvent("livefans:room-close"));
+    });
+    const lrb = $("#leaveResumeBtn"); if (lrb) lrb.addEventListener("click", () => {
+      const ls = $("#hostLeaveSheet"); if (ls) ls.hidden = true;
+      try {
+        if (window.Livesify && window.Livesify.isPublishing && window.Livesify.isPublishing()) return; // still live — stay in room
+        if (window.Livesify && window.Livesify.resumeLive && typeof currentRoom !== "undefined" && currentRoom) window.Livesify.resumeLive(currentRoom.id);
+      } catch (e) {}
+    });
+    const leb = $("#leaveEndBtn"); if (leb) leb.addEventListener("click", () => {
+      const ls = $("#hostLeaveSheet"); if (ls) ls.hidden = true;
+      document.dispatchEvent(new CustomEvent("livefans:host-end"));
     });
     const heb = $("#endLiveBtn");
     if (heb) heb.addEventListener("click", () => {
