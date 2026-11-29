@@ -1465,28 +1465,24 @@ a{color:var(--main)}
         b.hidden = false;
       } catch (err) {}
     });
-    // 🧪 Demo toggle pop-up: the developer flipped demo mode in a room.
-    // Host view → prominent banner + chat line. Viewer view → toast + chat.
-    // Dismiss-key: once the host taps Got it, the SAME toggle never pops up
-    // again (same device often gets the data twice: host + viewer link).
+    // 🧪 Demo toggle notice: the developer flipped demo mode in a room.
+    // Developer side owns the ONLY toggle (viewer-view box + Settings box,
+    // both developer-gated). Host side gets just a MESSAGE — auto-fading
+    // toast + permanent chat line, no banner, nothing to tap/dismiss.
+    // Dismiss-key: the SAME toggle never notifies twice on one device
+    // (same device often gets the data twice: host + viewer link).
     document.addEventListener("livefans:demo-toggle", (e) => {
       try {
         const d = e && e.detail ? e.detail : {};
         const on = !!d.on;
         const by = String(d.by || "Developer").slice(0, 24);
         const key = (on ? "1" : "0") + "|" + by;
-        if (window.__demoDismissed === key) return; // already acknowledged
+        if (window.__demoDismissed === key) return; // already seen
         window.__demoKey = key;
+        try { const bn = $("#demoBanner"); if (bn) bn.hidden = true; } catch (e2) {} // never block the host screen
         const msg = on
           ? "🧪 " + by + " turned ON demo coins for testing & maintenance — test gifts are NOT counted."
           : "🧪 " + by + " turned demo coins OFF — gifts count normally again.";
-        if (currentRoom && currentRoom.owner) {
-          const overlayOpen = !($("#roomOverlay") && $("#roomOverlay").hidden);
-          if (overlayOpen) {
-            const bt = $("#demoBannerText"); if (bt) bt.textContent = msg;
-            const bn = $("#demoBanner"); if (bn) bn.hidden = false;
-          }
-        }
         toast(msg);
         addChat("System", msg);
       } catch (err) {}
