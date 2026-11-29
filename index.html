@@ -843,6 +843,7 @@ a{color:var(--main)}
     setEndedBanner(false);
     setStandby(false);
     const dbn0 = $("#demoBanner"); if (dbn0) dbn0.hidden = true;
+    try { window.__demoDismissed = null; window.__demoKey = ""; } catch (e) {}
     const ph0 = $("#roomPlaceholder");
     if (ph0 && ph0.dataset.orig) { ph0.innerHTML = ph0.dataset.orig; delete ph0.dataset.orig; }
     const gr = $("#giftRow"); gr.innerHTML = "";
@@ -1466,11 +1467,16 @@ a{color:var(--main)}
     });
     // 🧪 Demo toggle pop-up: the developer flipped demo mode in a room.
     // Host view → prominent banner + chat line. Viewer view → toast + chat.
+    // Dismiss-key: once the host taps Got it, the SAME toggle never pops up
+    // again (same device often gets the data twice: host + viewer link).
     document.addEventListener("livefans:demo-toggle", (e) => {
       try {
         const d = e && e.detail ? e.detail : {};
         const on = !!d.on;
         const by = String(d.by || "Developer").slice(0, 24);
+        const key = (on ? "1" : "0") + "|" + by;
+        if (window.__demoDismissed === key) return; // already acknowledged
+        window.__demoKey = key;
         const msg = on
           ? "🧪 " + by + " turned ON demo coins for testing & maintenance — test gifts are NOT counted."
           : "🧪 " + by + " turned demo coins OFF — gifts count normally again.";
@@ -1485,8 +1491,16 @@ a{color:var(--main)}
         addChat("System", msg);
       } catch (err) {}
     });
-    const dbo = $("#demoBannerOk");
-    if (dbo) dbo.addEventListener("click", () => { const bn = $("#demoBanner"); if (bn) bn.hidden = true; });
+    // Delegated (not direct-bound): hides the banner even if it was re-shown
+    // or re-rendered after boot. This is the ONLY Got-it handler — one place.
+    document.addEventListener("click", (e) => {
+      try {
+        const ok = e && e.target && e.target.closest ? e.target.closest("#demoBannerOk") : null;
+        if (!ok) return;
+        window.__demoDismissed = window.__demoKey || "x";
+        const bn = $("#demoBanner"); if (bn) bn.hidden = true;
+      } catch (err) {}
+    });
     // I was chat-muted / unmuted by the host: freeze or free the input.
     document.addEventListener("livefans:chat-muted", () => {
       try {
