@@ -545,6 +545,7 @@ a{color:var(--main)}
       </select>
       <div class="btnrow">
         <button class="ghostbtn" id="switchCamBtn" type="button">🔄 Rear camera</button>
+        <button class="paybtn" id="resumeBtn" type="button" hidden>⏺ Resume Live</button>
         <button class="paybtn" id="startBtn" type="button">Start Live</button>
       </div>
       </div>
@@ -799,8 +800,10 @@ a{color:var(--main)}
     }
     currentRoom = h;
     const mine = !!h.owner; // this device is hosting this room
-    if (mine && window.Livesify && window.Livesify.adoptRoom && window.Livesify.adoptRoom(id))
-      toast("Back in your room — End Live inside to stop the stream");
+    if (mine && window.Livesify && window.Livesify.adoptRoom && window.Livesify.adoptRoom(id)) {
+      if (window.Livesify.isPublishing && window.Livesify.isPublishing()) toast("Back in your room — End Live inside to stop the stream");
+      else toast("Connection lost on refresh — buksan ang Go Live at i-tap ang Resume Live");
+    }
     $("#roomCover").style.background = h.grad;
     $("#roomAvatar").textContent = h.name[0];
     $("#roomName").textContent = h.flag + " " + h.name + (mine ? " (HOST)" : "");
@@ -3576,6 +3579,101 @@ a{color:var(--main)}
     return true;
   }
   function isPublishing() { return !!hostRoom; }
+  // ---------- Resume after refresh/crash ----------
+  // Reloading kills the LiveKit publish connection, but the room row survives
+  // (nothing deletes it on unload). If the row is still fresh (<90s stale),
+  // the host can resume publishing into the SAME card id + LiveKit room —
+  // viewers still in the room re-attach on their own
+  // (TrackSubscribed / ParticipantConnected exit standby automatically).
+  let pendingResumeId = null;
+  async function checkResume() {
+    try {
+      if (hostRoom || pendingResumeId || !currentUser) return;
+      const sb = await loadSB();
+      const cutoff = new Date(Date.now() - STALE_MS).toISOString();
+      const res = await sb.from("rooms").select("id,lk_name,host_name,updated_at")
+        .eq("is_live", true).eq("user_id", currentUser.id)
+        .gt("updated_at", cutoff).order("updated_at", { ascending: false }).limit(1);
+      if (res.error || !res.data || !res.data.length) return;
+      pendingResumeId = res.data[0].id;
+      const rb = $("#resumeBtn");
+      if (rb) rb.hidden = false;
+      const st = $("#hostStatus");
+      if (st) st.textContent = "Your live \"" + (res.data[0].host_name || "stream") + "\" is still up — tap Resume Live to go back on air.";
+      say("Your live is still up — tap Resume Live");
+    } catch (e) { /* no resume without backend or owner column */ }
+  }
+  function clearResumeUI() {
+    pendingResumeId = null;
+    try { const rb = $("#resumeBtn"); if (rb) rb.hidden = true; } catch (e) {}
+  }
+  async function resumeLive(cardId) {
+    const st = $("#hostStatus");
+    if (hostRoom) return;
+    const id = cardId || pendingResumeId;
+    if (!backendReady()) {
+      if (st) st.textContent = "Not connected yet — add your Supabase URL/anon key + LiveKit URL in supabase-config.js.";
+      return;
+    }
+    if (!currentUser) { say("Login again to resume your live"); return; }
+    if (!id) return;
+    const btn = $("#startBtn"), rb = $("#resumeBtn");
+    try {
+      if (st) st.textContent = "Resuming…";
+      if (rb) rb.disabled = true;
+      const sb = await loadSB();
+      const cutoff = new Date(Date.now() - STALE_MS).toISOString();
+      const res = await sb.from("rooms").select("*").eq("id", id)
+        .eq("is_live", true).gt("updated_at", cutoff).maybeSingle();
+      const row = res && res.data;
+      if (!row || !row.lk_name || (row.user_id && row.user_id !== currentUser.id)) throw new Error("gone");
+      try { const ht = $("#hostTitle"); if (ht && row.host_name) ht.value = row.host_name; } catch (e) {}
+      try { const tg = $("#hostTag"); if (tg && row.tag) tg.value = row.tag; } catch (e) {}
+      const pv0 = $("#hostPreview");
+      if (!pv0 || !pv0.srcObject) {
+        if (st) st.textContent = "Enabling camera…";
+        await enableCamera();
+      }
+      const LK = await loadLK();
+      const c = cfg();
+      const token = await mintToken(rnd("host"), row.lk_name, true);
+      hostLkName = row.lk_name;
+      hostRoom = new LK.Room({ adaptiveStream: true, dynacast: true });
+      await hostRoom.connect(c.livekitUrl, token);
+      watchGuests(hostRoom);
+      watchHostRequests(hostRoom);
+      const pv = $("#hostPreview");
+      if (pv && pv.srcObject) {
+        for (const t of pv.srcObject.getTracks()) await hostRoom.localParticipant.publishTrack(t);
+      } else {
+        await hostRoom.localParticipant.setCameraEnabled(true);
+        await hostRoom.localParticipant.setMicrophoneEnabled(true);
+      }
+      pushCamMeta(hostRoom, camFacing === "user");
+      hostLocalId = id;
+      sessionRooms[id] = row.lk_name;
+      clearResumeUI();
+      if (window.Livesify && window.Livesify.addLocalRoom) {
+        window.Livesify.addLocalRoom({
+          id: id, name: row.host_name || "My live stream", country: "", flag: "🔴", tag: row.tag || "Chat",
+          viewers: 0, premium: false, grad: "linear-gradient(135deg,#111,#f51bd8)", msg: row.message || row.host_name || "Live now",
+          owner: true // this device is the host again
+        });
+      }
+      await publishRow(id); // fresh heartbeat — the row stays listed
+      if (window.Livesify && window.Livesify.openRoom) window.Livesify.openRoom(id);
+      $("#hostModal").hidden = true;
+      if (st) st.textContent = "You're back LIVE.";
+      if (btn) { btn.textContent = "End Live"; btn.disabled = false; }
+      say("You're back live!");
+    } catch (e) {
+      clearResumeUI();
+      if (st) st.textContent = "Could not resume — that live already ended. Start a new one.";
+      say("That live already ended — start a new one");
+    } finally {
+      try { if (rb) rb.disabled = false; } catch (x) {}
+    }
+  }
   async function watchRooms() {
     try {
       const sb = await loadSB();
@@ -3819,6 +3917,7 @@ a{color:var(--main)}
         });
       }
       await publishRow(id); // let other viewers discover this room
+      clearResumeUI();
       // Drop the host straight into the viewer-style room view (as HOST).
       if (window.Livesify && window.Livesify.openRoom) window.Livesify.openRoom(id);
       $("#hostModal").hidden = true; // panel out of the way — room view takes over
@@ -3844,6 +3943,7 @@ a{color:var(--main)}
       delete sessionRooms[hostLocalId];
     }
     hostLocalId = null;
+    clearResumeUI();
     const st = $("#hostStatus");
     if (st) st.textContent = "Stream ended.";
     const btn = $("#startBtn");
@@ -4465,7 +4565,7 @@ a{color:var(--main)}
         await watchNotifications(sb, currentUser.id);
       } else { await unwatchProfile(); await unwatchNotifications(); }
       refreshAuthUI();
-      if (currentUser) cleanupOwnStale();
+      if (currentUser) { cleanupOwnStale(); fetchRooms(); checkResume(); }
       // Back from Xendit checkout (?topup=paid&ref=): verify + credit.
       if (currentUser) { try { await checkXenditReturn(); } catch (e) {} }
       // Landed here from an email-confirm link (Supabase redirects back with ?code=).
@@ -4484,6 +4584,7 @@ a{color:var(--main)}
             if (ban) { await enforceBan(ban); return; }
             await watchNotifications(sb2, currentUser.id);
             cleanupOwnStale();
+            fetchRooms(); checkResume();
           } catch (e) {}
         } else {
           currentRole = "viewer";
@@ -5089,6 +5190,7 @@ a{color:var(--main)}
       window.Livesify.requireDeveloper = requireDeveloper;
       window.Livesify.devLabel = devLabel;
       window.Livesify.adoptRoom = adoptRoom;
+      window.Livesify.resumeLive = resumeLive;
       window.Livesify.isPublishing = isPublishing;
       window.Livesify.backendOn = backendReady;
       window.Livesify.getSB = loadSB;
@@ -5142,6 +5244,8 @@ a{color:var(--main)}
     });
     const st = $("#startBtn");
     if (st) st.addEventListener("click", startLive);
+    const rsb = $("#resumeBtn");
+    if (rsb) rsb.addEventListener("click", () => { resumeLive(pendingResumeId); });
     document.addEventListener("livefans:room-open", (e) => {
       const id = e && e.detail ? e.detail.roomId : null;
       attachViewer(id);
@@ -5150,7 +5254,7 @@ a{color:var(--main)}
     document.addEventListener("livefans:room-close", () => { detachViewer(); closeChatRoom(); });
     document.addEventListener("livefans:host-end", () => { endLive(); });
     if (backendReady()) {
-      initAuth();
+      initAuth().then(function () { try { fetchRooms(); checkResume(); } catch (e) {} });
       fetchRooms();          // initial list
       watchRooms();          // live updates (realtime)
       setInterval(fetchRooms, 15000); // polling fallback + stale cleanup
