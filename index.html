@@ -419,10 +419,6 @@ a{color:var(--main)}
         <button class="paybtn" id="guestApproveBtn" type="button" style="padding:.4rem .7rem">Approve</button>
         <button class="ghostbtn" id="guestDeclineBtn" type="button" style="padding:.4rem .7rem">Decline</button>
       </div>
-      <div id="demoBanner" hidden style="position:absolute;left:.7rem;right:.7rem;bottom:9.5rem;z-index:11;background:rgba(0,0,0,.88);border:1px solid var(--main);border-radius:12px;padding:.6rem .7rem;display:flex;gap:.5rem;align-items:center;backdrop-filter:blur(6px)">
-        <span id="demoBannerText" style="flex:1;min-width:0;font-size:.82rem;font-weight:700">🧪 Demo mode update</span>
-        <button class="ghostbtn" id="demoBannerOk" type="button" style="padding:.4rem .7rem">Got it</button>
-      </div>
       <div class="room-actions">
         <input id="chatInput" placeholder="Say hello…" maxlength="120" />
         <button class="tokensbtn" id="sendChat" type="button">Send</button>
@@ -842,7 +838,7 @@ a{color:var(--main)}
     hideInvite();
     setEndedBanner(false);
     setStandby(false);
-    const dbn0 = $("#demoBanner"); if (dbn0) dbn0.hidden = true;
+    try { const dbn0 = $("#demoBanner"); if (dbn0) dbn0.remove(); } catch (e0) {} // demo banner deleted: host view never shows it
     try { window.__demoDismissed = null; window.__demoKey = ""; } catch (e) {}
     const ph0 = $("#roomPlaceholder");
     if (ph0 && ph0.dataset.orig) { ph0.innerHTML = ph0.dataset.orig; delete ph0.dataset.orig; }
@@ -1012,15 +1008,30 @@ a{color:var(--main)}
     const M = activeMethod();
     const mTitle = M.label === M.bank ? M.label : M.label + " via " + M.bank;
     const pkgRef = activePkg.ref || ("LIVESIFY-" + activePkg.id.toUpperCase());
+    // ⚡ Xendit auto pay: GCash/Maya, any amount ≥₱10 — coins arrive
+    // automatically after the checkout. Manual QR stays for everything else.
+    const xdCh = M.id === "gcash" ? "gcash" : M.id === "maya" ? "maya" : null;
+    const xdAmt = Math.floor(Number(String(activePkg.price || "").replace(/[^0-9]/g, "")) || 0);
+    const xdOk = !!xdCh && window.Livesify && window.Livesify.xenditEligible
+      && window.Livesify.xenditEligible(xdCh, xdAmt);
     box.innerHTML =
       '<div class="paybrand"><img class="banklogo" src="' + M.logo + '" alt="' + M.bank + ' logo" />' +
       '<div><div style="font-weight:800">' + mTitle + '</div>' +
       '<div class="muted">Scan the QR to pay <b style="color:var(--main)">' + activePkg.price + '</b> for <b style="color:var(--main)">🪙' + activePkg.tokens + ' coins</b></div></div></div>' +
+      (xdOk ? '<div class="btnrow" style="flex-direction:column"><button class="paybtn" id="xdPayBtn" type="button">⚡ Pay ' + activePkg.price + ' with ' + mTitle + ' (auto)</button></div>' +
+        '<div class="muted" style="text-align:center">auto: coins arrive by themselves, no waiting<br>— or pay manually below —</div>' : '') +
       '<img class="qrimg" src="' + M.qrImage + '" alt="' + M.label + ' QR code" />' +
       '<div class="addrbox">AMOUNT<br><b>' + activePkg.price + ' → 🪙' + activePkg.tokens + ' coins</b><br><br>METHOD<br><b>' + mTitle + '</b><br><br>Reference: <b>' + pkgRef + '</b></div>' +
       '<div class="btnrow"><button class="ghostbtn" id="saveQrBtn" type="button">SAVE QR CODE</button>' +
       '<button class="paybtn" id="paidBtn" type="button">I HAVE PAID</button></div>' +
       '<div class="disclaimer">Scan the QR with your bank/e-wallet app and complete the transfer, then tap "I HAVE PAID". Your order is recorded and coins are credited after we verify the payment.</div>';
+    const xdBtn = $("#xdPayBtn");
+    if (xdBtn) xdBtn.addEventListener("click", async () => {
+      xdBtn.disabled = true;
+      try { await window.Livesify.payWithXendit(activePkg.id, xdCh, activePkg.id === "custom" ? xdAmt : 0); }
+      catch (e) {}
+      try { xdBtn.disabled = false; } catch (e2) {}
+    });
     $("#saveQrBtn").addEventListener("click", async () => {
       const m = activeMethod();
       // Framed previews (e.g. the Perchance editor) sandbox downloads, so show
@@ -1479,7 +1490,7 @@ a{color:var(--main)}
         const key = (on ? "1" : "0") + "|" + by;
         if (window.__demoDismissed === key) return; // already seen
         window.__demoKey = key;
-        try { const bn = $("#demoBanner"); if (bn) bn.hidden = true; } catch (e2) {} // never block the host screen
+        try { const bn = $("#demoBanner"); if (bn) bn.remove(); } catch (e2) {} // banner deleted: never block the host screen
         const msg = on
           ? "🧪 " + by + " turned ON demo coins for testing & maintenance — test gifts are NOT counted."
           : "🧪 " + by + " turned demo coins OFF — gifts count normally again.";
@@ -2865,7 +2876,7 @@ a{color:var(--main)}
       '<button class="atab" data-atab="wds" type="button">💸 Payouts</button>' +
       '<button class="atab" data-atab="leaders" type="button">🏆 Leaders</button>' +
       '<button class="atab" data-atab="settings" type="button">⚙️ Settings</button></div>' +
-      '<div class="atabpage on" id="atab-topups"><div id="admOrders"></div></div>' +
+      '<div class="atabpage on" id="atab-topups"><div id="admXd" style="margin-bottom:.4rem"></div><div id="admOrders"></div></div>' +
       '<div class="atabpage" id="atab-wds"><div id="admWds"></div></div>' +
       '<div class="atabpage" id="atab-leaders">' +
       '<div class="muted">Biggest withdrawable balance on top. A host slides down when overtaken, and drops off after payout.</div>' +
@@ -3077,6 +3088,29 @@ a{color:var(--main)}
       }
     } catch (e) {}
     var oh = "";
+    // ⚡ Xendit auto orders: paid automatically by webhook, no Approve tap
+    // needed. Read-only list with the fee estimate per order.
+    try {
+      var pmEl = $("#admXd");
+      if (pmEl) {
+        if (!(window.Livesify && window.Livesify.xdOrders)) pmEl.innerHTML = "";
+        else window.Livesify.xdOrders().then(function (rows) {
+          var el = $("#admXd"); if (!el) return;
+          if (!rows || !rows.length) {
+            el.innerHTML = '<div class="muted">⚡ Auto (GCash/Maya): none yet — auto payments land here with their fee.</div>';
+            return;
+          }
+          var h = '<div class="muted">⚡ Auto (GCash/Maya) · paid by itself, no approval needed</div>';
+          rows.slice(0, 10).forEach(function (o) {
+            var fee = o.fee_php ? " · fee ~₱" + o.fee_php : "";
+            var when = o.paid_at || o.created_at;
+            h += '<div class="hrow"><span><b>⚡' + o.tokens + " coins</b> · ₱" + o.amount_php + " · " + esc(o.channel || "") + " " + esc(o.status || "") + fee +
+              '<br><span class="muted">' + (when ? new Date(when).toLocaleString() : "") + "</span></span></div>";
+          });
+          el.innerHTML = h;
+        }).catch(function () {});
+      }
+    } catch (e) {}
     if (api.useServerOrders()) {
       // Shared queue: real user requests. Pending first with big Approve
       // buttons; decided orders collapse into a short history.
@@ -4432,6 +4466,8 @@ a{color:var(--main)}
       } else { await unwatchProfile(); await unwatchNotifications(); }
       refreshAuthUI();
       if (currentUser) cleanupOwnStale();
+      // Back from Xendit checkout (?topup=paid&ref=): verify + credit.
+      if (currentUser) { try { await checkXenditReturn(); } catch (e) {} }
       // Landed here from an email-confirm link (Supabase redirects back with ?code=).
       if (currentUser && /[?&]code=/.test(location.search)) {
         say("Email confirmed — you're logged in");
@@ -4731,6 +4767,89 @@ a{color:var(--main)}
     } catch (e) { return null; }
   }
 
+  // ---------- Xendit auto top-up (GCash + Maya, any amount ≥₱10) ----------
+  // Server owns the amounts (the Edge Function re-checks the package), so the
+  // client only sends the package id (or a custom peso amount). Buyer pays on
+  // Xendit's checkout page; coins arrive automatically via webhook.
+  const XD_CHANNELS = { gcash: 1, maya: 1 };
+  const XD_MIN_PHP = 10;
+  function xenditChannel(methodId) {
+    const m = String(methodId || "").toLowerCase();
+    return m === "gcash" ? "gcash" : m === "maya" ? "maya" : null;
+  }
+  // methodId + amount in pesos → is auto pay available?
+  function xenditEligible(methodId, amountPhp) {
+    return !!xenditChannel(methodId) && Number(amountPhp || 0) >= XD_MIN_PHP;
+  }
+  async function payWithXendit(packageId, methodId, customPhp) {
+    if (!backendReady()) { say("Not connected yet"); return null; }
+    if (!currentUser) { openLogin(); say("Login to top up"); return null; }
+    const ch = xenditChannel(methodId);
+    if (!ch) { say("Auto pay is for GCash/Maya — use manual QR below"); return null; }
+    try {
+      const sb = await loadSB();
+      const sess = await sb.auth.getSession();
+      const token = sess && sess.data && sess.data.session && sess.data.session.access_token;
+      if (!token) { openLogin(); say("Login to top up"); return null; }
+      say("Opening payment checkout…");
+      const c = cfg();
+      const res = await fetch(c.url + "/functions/v1/xendit-topup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "apikey": c.anonKey, "Authorization": "Bearer " + token },
+        body: JSON.stringify({ package_id: packageId, method: ch, amount_php: customPhp || 0 })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.checkout_url) { say(data.error || "Could not start payment"); return null; }
+      try { localStorage.setItem("livesify_xd_pending", JSON.stringify({ order: data.order_id, at: Date.now() })); } catch (e) {}
+      window.location.href = data.checkout_url;
+      return data.order_id;
+    } catch (e) { say("Could not start payment"); return null; }
+  }
+  // After Xendit redirects back (?topup=paid|failed&ref=ORDER_ID): poll the
+  // order until the webhook credits it, then refresh the balance.
+  async function pollXenditOrder(orderId, maxTries) {
+    maxTries = maxTries || 100; // ~5 min; webhook may still credit later (notice arrives live)
+    try {
+      const sb = await loadSB();
+      for (let i = 0; i < maxTries; i++) {
+        const r = await sb.from("xendit_orders").select("status").eq("id", orderId).maybeSingle();
+        const st = r && r.data && r.data.status;
+        if (st === "SUCCEEDED") { try { await refreshBalance(); } catch (e) {} return true; }
+        if (st === "failed" || st === "FAILED" || st === "EXPIRED" || st === "cancelled") return false;
+        await new Promise(res => setTimeout(res, 3000));
+      }
+    } catch (e) {}
+    return null; // timed out
+  }
+  async function checkXenditReturn() {
+    try {
+      const q = new URLSearchParams(location.search);
+      const mode = q.get("topup"), ref = q.get("ref");
+      if (!mode && !ref) return false;
+      try { history.replaceState(null, "", location.pathname + location.hash); } catch (e) {}
+      if (mode === "failed") { say("Payment did not complete"); return true; }
+      if (mode === "paid" && ref) {
+        try { if (window.Livesify && window.Livesify.openWallet) window.Livesify.openWallet(); } catch (e) {}
+        say("Verifying payment… coins arrive automatically");
+        const done = await pollXenditOrder(ref);
+        if (done === true) say("⚡ Payment received — coins added! 🪙");
+        else if (done === false) say("Payment did not complete");
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+  // Developer Revenue Center: recent auto (Xendit) orders, newest first.
+  async function xdOrders() {
+    if (!backendReady() || !isDeveloper()) return [];
+    try {
+      const sb = await loadSB();
+      const r = await sb.from("xendit_orders").select("*").order("created_at", { ascending: false }).limit(50);
+      if (r.error) return [];
+      return r.data || [];
+    } catch (e) { return []; }
+  }
+
   // ---------- Account notices (approved / declined / revoked) ----------
   // The developer's decision lands here live as a bottom-sheet dialog.
   let notifChannel = null;
@@ -4975,6 +5094,9 @@ a{color:var(--main)}
       window.Livesify.getSB = loadSB;
       window.Livesify.myId = function () { return currentUser && currentUser.id; };
       window.Livesify.submitTopupOrder = submitTopupOrder;
+      window.Livesify.payWithXendit = payWithXendit;
+      window.Livesify.xenditEligible = xenditEligible;
+      window.Livesify.xdOrders = xdOrders;
       window.Livesify.markNotifRead = markNotifRead;
       window.Livesify.refreshBalance = refreshBalance;
       window.Livesify.guestJoin = guestJoin;
