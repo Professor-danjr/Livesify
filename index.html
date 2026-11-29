@@ -3676,6 +3676,7 @@ a{color:var(--main)}
   // viewers still in the room re-attach on their own
   // (TrackSubscribed / ParticipantConnected exit standby automatically).
   let pendingResumeId = null;
+  let resuming = false; // resume re-entry guard: one publish per resume
   async function checkResume() {
     try {
       if (hostRoom || pendingResumeId || !currentUser) return;
@@ -3716,10 +3717,13 @@ a{color:var(--main)}
     }
     if (!currentUser) { say("Login again to resume your live"); return; }
     if (!id) return;
-    const btn = $("#startBtn"), rb = $("#resumeBtn");
+    const btn = $("#startBtn"), rb = $("#resumeBtn"), lrb = $("#leaveResumeBtn");
+    if (resuming) return; // double-tap guard: never publish twice
+    resuming = true;
     try {
       if (st) st.textContent = "Resuming…";
       if (rb) rb.disabled = true;
+      if (lrb) lrb.disabled = true;
       const sb = await loadSB();
       const cutoff = new Date(Date.now() - STALE_MS).toISOString();
       const res = await sb.from("rooms").select("*").eq("id", id)
@@ -3771,7 +3775,9 @@ a{color:var(--main)}
       if (st) st.textContent = "Could not resume — that live already ended. Start a new one.";
       say("That live already ended — start a new one");
     } finally {
+      resuming = false;
       try { if (rb) rb.disabled = false; } catch (x) {}
+      try { const lr = $("#leaveResumeBtn"); if (lr) lr.disabled = false; } catch (x) {}
     }
   }
   async function watchRooms() {
@@ -3973,6 +3979,7 @@ a{color:var(--main)}
   async function startLive() {
     const st = $("#hostStatus");
     if (hostRoom) { await endLive(); return; }
+    if (pendingResumeId) { await resumeLive(pendingResumeId); return; } // own live still up — resume it, don't fork a second live
     const title = ($("#hostTitle").value || "My live stream").trim().slice(0, 60);
     const tag = $("#hostTag").value || "Chat";
     if (!backendReady()) {
