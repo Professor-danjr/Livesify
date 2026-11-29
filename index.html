@@ -842,6 +842,8 @@ a{color:var(--main)}
     }
     const eb = $("#endLiveBtn");
     if (eb) eb.hidden = !mine; // host ends the stream from inside the room view
+    const gub = $("#guestBtn");
+    if (gub) gub.style.display = mine ? "none" : ""; // host is already on stage — no Guest button
     const log = $("#chatLog"); log.innerHTML = "";
     addChat("System", mine ? "You are hosting " + h.name + " — viewer chats and gifts appear here." : "You are watching " + h.name + ".");
     if (mine) {
@@ -1480,6 +1482,7 @@ a{color:var(--main)}
     // BIGO-style room controls: gift sheet, guest sheet, likes.
     const gb2 = $("#giftBtn"); if (gb2) gb2.addEventListener("click", () => { const s = $("#giftSheet"); if (s) s.hidden = false; });
     const gu2 = $("#guestBtn"); if (gu2) gu2.addEventListener("click", () => {
+      if (currentRoom && currentRoom.owner) return; // host view has no Guest options
       const s = $("#guestSheet"); if (!s) return;
       try {
         const g = window.Livesify && window.Livesify.isGuesting && window.Livesify.isGuesting();
